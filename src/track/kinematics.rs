@@ -71,6 +71,21 @@ pub struct KinParams {
     pub kick_m: f64,
     /// 冲刺时相对巡航速度的提升幅度（0.12 = 快 12%）。
     pub kick_gain: f64,
+    /// 步行深谷开关（0 = 关，默认；>0 时作为增益系数）。
+    ///
+    /// >0 时在途中塞 1~2 段**连续步行采样**（8~16 个点、谷底 0.45~0.72 m/s，
+    /// 带进出坡道）。App 配速图上这是一段 23~37 分/公里的**宽谷**，与真机
+    /// 「走跑交替」的深谷同形——图一（真机户外跑）的 27'~36' 深谷就是这个
+    /// 形态，而原先只有孤立的 0.06 m/s 单点，图上是一根细刺。
+    ///
+    /// 必须由调用方按跑法 gating：计分跑（服务端规则给配速区间）必须关——
+    /// 谷底配速远低于规则下限，那段里程不计入有效里程；户外跑没有配速
+    /// 规则，开着才像真人（真机户外跑从不缺这种谷）。
+    ///
+    /// 深谷还有第二个作用：把配速图纵轴撑到 30+ 分/公里。真机靠的是
+    /// 「走一段」的桶级深谷；原先的 0.06 m/s 单点靠 retime 拉成 80+ 秒
+    /// 才等效，但那会让步数凭空多出几百步（见 `simulate` 的近静止缩放）。
+    pub walk_gain: f64,
 }
 
 impl Default for KinParams {
@@ -102,6 +117,9 @@ impl Default for KinParams {
             sigma: 0.353,
             kick_m: 150.0,
             kick_gain: 0.12,
+            // 默认关：保持历史行为逐字节不变（计分跑本来也不该开）。
+            // 户外跑/自由跑由调用方按「无规则配速区间」置 1.0。
+            walk_gain: 0.0,
         }
     }
 }
@@ -313,6 +331,11 @@ pub fn pace_profile(
     //
     // 位置随机、避开首尾各 5%（起步窗口和收尾冲刺本来就慢/快，再塞停顿
     // 会连成一片），一次 1~2 个，与真机 114 点里那 1 个同量级。
+    //
+    // **步行深谷**（`walk_gain > 0`，户外跑）：真机户外跑的深谷不是孤立
+    // 单点，而是「走一段」——连续几十秒 0.4~0.7 m/s 的步行，桶级配速
+    // 23~37 分/公里（图一实测 27'~36'）。只塞单点的形态是一根细刺扎在
+    // 平线上，与真机的宽谷一眼可分。
     if n >= 20 && stall_gain > 0.0 {
         let stalls = if rng.random::<f64>() < 0.65 { 1 } else { 2 };
         // 下界不能只按比例：`submit` 里起步窗口内的点 `v_mps` 被强制 0
@@ -321,7 +344,45 @@ pub fn pace_profile(
         let lo = (n / 20).max(20);
         let hi = n.saturating_sub(10).max(lo + 1);
         if hi > lo {
+            // 被「低配速覆盖」的点：站停锚点 + 步行深谷。它们的里程缺口
+            // 统一在最后摊给其余点，保持总里程精确。
             let mut stalled: Vec<usize> = Vec::new();
+
+            // ④a 步行深谷：1~2 段，每段 8~16 个采样点（5 秒节奏下 40~80 秒）。
+            if p.walk_gain > 0.0 && hi > lo + 24 {
+                let valleys = if rng.random::<f64>() < 0.7 { 1 } else { 2 };
+                for _ in 0..valleys {
+                    let len = 8 + (rng.random::<f64>() * 9.0) as usize; // 8..16
+                    if hi <= lo + len {
+                        break;
+                    }
+                    let start =
+                        lo + (rng.random::<f64>() * ((hi - len - lo) as f64)) as usize;
+                    let end = start + len;
+                    // 与已覆盖的点保持 8 个点的间隔：谷与谷、谷与站停不粘连，
+                    // 连成一片就成「 mid-run 长休」了，真机没有那种形态。
+                    if excluded_within(&stalled, start, end, 8) {
+                        continue;
+                    }
+                    let walk_v = (0.45 + rng.random::<f64>() * 0.27) * p.walk_gain;
+                    for i in start..end.min(w.len()) {
+                        // 进出坡道：首尾各 2 点按 0.55/0.80 抬满，别在谷口
+                        // 切出直角——真人减速、再起步都有过渡。
+                        let k = i - start;
+                        let from_end = end - 1 - i;
+                        let ramp = if k == 0 || from_end == 0 {
+                            0.55
+                        } else if k == 1 || from_end == 1 {
+                            0.80
+                        } else {
+                            1.0
+                        };
+                        w[i] = walk_v * ramp;
+                        stalled.push(i);
+                    }
+                }
+            }
+
             for _ in 0..stalls {
                 let idx = lo + (rng.random::<f64>() * (hi - lo) as f64) as usize;
                 if idx < w.len() && !stalled.contains(&idx) {
@@ -330,9 +391,10 @@ pub fn pace_profile(
                     stalled.push(idx);
                 }
             }
-            // 停顿点几乎不产生里程（0.06 m/s × 5s = 0.3m，正常是 15m），
-            // 差额摊给其余点。不能回头再跑一次 `fit_capped`——它会把停顿点
-            // 抬回 floor，等于白做，所以这里绕开被停顿的点逐个补。
+            // 低配速点几乎不产生里程（0.06 m/s × 5s = 0.3m；步行深谷 8~16 点
+            // 每点也只走 2~3.5m），差额摊给其余点。不能回头再跑一次
+            // `fit_capped`——它会把低于 floor 的点抬回 floor，等于白做，
+            // 所以这里绕开被覆盖的点逐个补。
             let cur: f64 = w.iter().zip(dts).map(|(a, b)| a * b).sum();
             let deficit = dist_goal - cur;
             if deficit > 0.0 {
@@ -349,6 +411,14 @@ pub fn pace_profile(
         }
     }
     w
+}
+
+/// `[start, end)` 与已覆盖的点是否贴得太近（任意方向的间隔 < `gap` 个点）。
+fn excluded_within(stalled: &[usize], start: usize, end: usize, gap: usize) -> bool {
+    let (start, end, gap) = (start as i64, end as i64, gap as i64);
+    stalled
+        .iter()
+        .any(|&i| (i as i64) + gap >= start && (i as i64) <= end + gap)
 }
 
 /// 等比分摊使 `Σ v·dt` 精确等于 `target`，越界点钳在自己的 cap 上。
@@ -693,5 +763,64 @@ mod tests {
             1.0,
         );
         assert_eq!(a, b);
+    }
+
+    /// 步行深谷（`walk_gain > 0`，户外跑）：必须出现一段连续低配速采样，
+    /// 形态是「宽谷」而不是孤立单点；总里程仍精确命中目标。
+    #[test]
+    fn walk_valleys_appear_when_enabled() {
+        let n = 430; // 36 分钟 / 5 秒节奏
+        let pts: Vec<(f64, f64)> = (0..n)
+            .map(|i| (30.5, 104.0 + i as f64 * 5.0 / m_per_deg_lng(30.5)))
+            .collect();
+        let dts = vec![5.0; n - 1];
+        let kin = KinParams {
+            walk_gain: 1.0,
+            ..Default::default()
+        };
+        let w = pace_profile(&pts, 2.15, &dts, 4650.0, 7, &kin, 1.0, 6.0, 1.0);
+        let below_body: Vec<usize> = w
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| **v < 0.9)
+            .map(|(i, _)| i)
+            .collect();
+        // 1~2 段宽谷（8~16 点 + 首尾坡道）+ ≤2 个站停锚点
+        assert!(
+            (8..=40).contains(&below_body.len()),
+            "低配速点 {} 个，应落在 8~40（宽谷 + 锚点）",
+            below_body.len()
+        );
+        // 宽谷是连续的：至少存在 6 个相邻的低配速点
+        let mut max_run = 0;
+        let mut run = 0;
+        for pair in below_body.windows(2) {
+            if pair[1] == pair[0] + 1 {
+                run += 1;
+            } else {
+                run = 0;
+            }
+            max_run = max_run.max(run);
+        }
+        assert!(max_run + 1 >= 6, "最长连续低配速段 {} 点，宽谷形态缺失", max_run + 1);
+        // 总里程仍精确命中
+        let total: f64 = w.iter().zip(&dts).map(|(v, dt)| v * dt).sum();
+        assert!(
+            (total - 4650.0).abs() < 5.0,
+            "开深谷后总里程 {total} 偏离 4650"
+        );
+    }
+
+    /// 默认（walk_gain = 0）不出现宽谷：历史行为逐字节不变。
+    #[test]
+    fn walk_valleys_disabled_by_default() {
+        let n = 430;
+        let pts: Vec<(f64, f64)> = (0..n)
+            .map(|i| (30.5, 104.0 + i as f64 * 5.0 / m_per_deg_lng(30.5)))
+            .collect();
+        let dts = vec![5.0; n - 1];
+        let w = pace_profile(&pts, 2.15, &dts, 4650.0, 7, &KinParams::default(), 1.0, 6.0, 1.0);
+        let slow = w.iter().filter(|v| **v < 0.9).count();
+        assert!(slow <= 2, "默认配置出现 {slow} 个低配速点（应只有站停锚点）");
     }
 }

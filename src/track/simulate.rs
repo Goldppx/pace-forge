@@ -161,7 +161,16 @@ pub fn simulate(points: &[(f64, f64, i64)], p: &SimParams) -> Result<SimResult, 
         } else {
             v_cruise
         };
-        cad_targets.push(super::biomech::gait(target_v, fat).cadence);
+        let mut cad_target = super::biomech::gait(target_v, fat).cadence;
+        // 近静止（v < 0.2 m/s）：真机站住时计步器几乎不计数。原实现给整个
+        // 站停时段按慢速锚点（~179 步/分）计步，而 retime 会把一个 0.06 m/s
+        // 的采样点在时间轴上拉成 80+ 秒——一段站停凭空多出 200+ 步「幻影
+        // 步数」，把平均步频抬高十几步/分（真机对照：129 vs 模拟 156）。
+        // 步频目标随速度线性归零，站停段 ≈ 0 步，与真机同口径。
+        if v < 0.2 {
+            cad_target *= (v / 0.2).max(0.0);
+        }
+        cad_targets.push(cad_target);
     }
     let mut cadences = ou_cadence_series(
         &cad_targets,
@@ -173,7 +182,10 @@ pub fn simulate(points: &[(f64, f64, i64)], p: &SimParams) -> Result<SimResult, 
         // 近乎常数（实测标准差 0.86 步 / 2.7%），真人 10 秒步数有 5~10% 抖动。
         0.07,
         3.2,
-        100.0,
+        // 下限 15：给「近静止 ≈ 0 步」的目标留出空间。正常跑步的目标
+        // ≥110，OU 波动（σ 3.2、θ 0.07 → 稳态 sd ≈ 8.6）远够不到 15，
+        // 对主体是无操作；只有站停缩放后的目标（→0）会真正贴底。
+        15.0,
         215.0,
     );
 
@@ -277,6 +289,57 @@ fn distribute_steps(
     let sum: f64 = acc.iter().sum();
     if sum > 0.0 && total_steps > 0 {
         let k = f64::from(total_steps) / sum;
+        for a in &mut acc {
+            *a *= k;
+        }
+    }
+
+    // 步幅口径护栏：App 的步幅曲线 = 桶位移 ÷ 桶步数。病态桶（位移趋零
+    // 而步数照常积分）的隐含步幅会掉到厘米级——真机从未出现这种值。
+    // 注意**起步压缩段不在此列**：真机起步 86 秒也只走 18.4m（GPS 未锁定
+    // 位移被过滤），起步桶的隐含步幅本来就是厘米级，是真机同款形态，
+    // 不能「修」。所以只拦位移 < 1m（真正站着不动）的桶：隐含步幅低于
+    // 0.30m 时按 位移/0.30 封顶，削掉的步数按余量摊给其余桶；摊派只搬家
+    // 不改总数，Σ 仍然精确等于 total_steps。
+    const STRIDE_FLOOR_M: f64 = 0.30;
+    const STILL_BUCKET_M: f64 = 1.0;
+    let dist_of = |i: usize| sb.get(i).map(|b| b.distance.max(0.0)).unwrap_or(0.0);
+    let cap_of = |i: usize| {
+        let d = dist_of(i);
+        if d < STILL_BUCKET_M {
+            d / STRIDE_FLOOR_M
+        } else {
+            f64::INFINITY
+        }
+    };
+    for _pass in 0..8 {
+        let mut excess = 0.0f64;
+        let mut headroom_sum = 0.0f64;
+        for (i, a) in acc.iter().enumerate() {
+            let cap = cap_of(i);
+            if *a > cap {
+                excess += *a - cap;
+            } else if cap.is_finite() {
+                headroom_sum += cap - *a;
+            }
+        }
+        if excess <= 1e-9 || headroom_sum <= 1e-9 {
+            break;
+        }
+        for (i, a) in acc.iter_mut().enumerate() {
+            let cap = cap_of(i);
+            if *a > cap {
+                *a = cap;
+            } else if cap.is_finite() {
+                *a += excess * (cap - *a) / headroom_sum;
+            }
+        }
+    }
+    // 浮点累加的 1e-9 级漂移以 total_steps 为准再归一一次
+    // （摊派本身守恒，这一步通常是无操作）。
+    let sum2: f64 = acc.iter().sum();
+    if sum2 > 0.0 && total_steps > 0 {
+        let k = f64::from(total_steps) / sum2;
         for a in &mut acc {
             *a *= k;
         }
@@ -698,6 +761,39 @@ mod tests {
         let mut p = params();
         p.total_sec = 0;
         assert!(simulate(&straight_track(10, 100), &p).is_err());
+    }
+
+    /// 步幅口径护栏：步频桶的隐含步幅（桶位移 ÷ 桶步数）不得掉到厘米级。
+    /// 步行深谷桶的隐含步幅 ~0.19m（真机慢走同款），起步压缩段厘米级
+    /// 是真机同款形态不拦；只有病态桶（位移趋零、步数照常）会被封顶。
+    #[test]
+    fn step_bucket_implied_stride_has_floor() {
+        let pts = straight_track(900, 2170); // 36 分钟 / ~4.5km
+        let sp = SimParams {
+            total_distance_m: 4490.0,
+            total_sec: 2170,
+            start_ms: 1_730_000_000_000,
+            target_steps: None,
+            seed: 11,
+            kin: KinParams {
+                walk_gain: 1.0,
+                ..Default::default()
+            },
+            v_floor: 0.5,
+            v_ceil: 6.0,
+        };
+        let r = simulate(&pts, &sp).unwrap();
+        let mut min_stride = f64::INFINITY;
+        for (b, sb) in r.step_buckets.iter().zip(r.speed_buckets.iter()).skip(34) {
+            if b.steps_num > 3 {
+                let s = sb.distance / f64::from(b.steps_num);
+                min_stride = min_stride.min(s);
+            }
+        }
+        assert!(
+            min_stride >= 0.15,
+            "起步窗口外最小隐含步幅 {min_stride:.3}m 低于 0.15，步幅图会出现异常尖刺"
+        );
     }
 
     // ---- merged from former `mod time_precision_tests` ----

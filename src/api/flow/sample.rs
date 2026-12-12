@@ -69,11 +69,22 @@ pub(super) fn sample_stage(
     // 5 秒网格的相邻点可以差 20m 以上，事后再靠吸附瞬移会扯出大间隔。
     let cp_pairs: Vec<(f64, f64)> = cps.iter().map(|c| (c.lat, c.lng)).collect();
     let times = crate::track::sample_times(p.duration_sec, start_ms, p.sample_interval_sec);
+    // 步行深谷只在**没有规则配速区间**（户外跑/自由跑）时开启：计分跑的
+    // 谷底配速会掉出规则下限，那段里程不计入有效里程。开着才像真人
+    // （真机户外跑从不缺「走一段」的宽谷）。`simulate` 那边用同一份 kin，
+    // 两侧的深谷/停顿位置由同一种子决定，保持逐点一致。
+    let kin = KinParams {
+        walk_gain: if pol.pace_range.is_none() { 1.0 } else { 0.0 },
+        ..KinParams::default()
+    };
+    if kin.walk_gain > 0.0 {
+        log("[walk] 无规则配速区间：启用步行深谷（户外跑形态）".into());
+    }
     let mut track_points = crate::track::sample_by_time(
         &xy,
         &times,
         start_ms as u64,
-        &KinParams::default(),
+        &kin,
         v_floor,
         v_ceil,
         blockers_used,

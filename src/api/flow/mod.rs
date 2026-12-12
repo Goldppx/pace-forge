@@ -513,12 +513,19 @@ pub fn dry_run(client: &Client, p: &RunParams, log: &mut Log) -> Result<RunOutco
     } = sample_stage(p, &pol, &track, &cps, &blockers_used, start_ms, log)?;
 
     // ⑥ simulate
+    //
+    // 步行深谷开关与采样阶段（`sample_stage`）同口径：无规则配速区间
+    // （户外跑）开启。两侧共用同一种子派生的深谷/停顿位置，逐点一致。
     let sp = SimParams {
         total_distance_m: real_len as f64,
         total_sec: p.duration_sec,
         start_ms,
         target_steps: p.steps,
         seed: if p.seed != 0 { p.seed } else { start_ms as u64 },
+        kin: crate::track::KinParams {
+            walk_gain: if pol.pace_range.is_none() { 1.0 } else { 0.0 },
+            ..crate::track::KinParams::default()
+        },
         ..Default::default()
     };
     let sim = simulate(&timed, &sp)?;
