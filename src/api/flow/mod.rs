@@ -523,7 +523,8 @@ pub fn dry_run(client: &Client, p: &RunParams, log: &mut Log) -> Result<RunOutco
         target_steps: p.steps,
         seed: if p.seed != 0 { p.seed } else { start_ms as u64 },
         kin: crate::track::KinParams {
-            walk_gain: if pol.pace_range.is_none() { 1.0 } else { 0.0 },
+            // 计分跑与户外行为一致：全部启用步行深谷。
+            walk_gain: 1.0,
             ..crate::track::KinParams::default()
         },
         ..Default::default()

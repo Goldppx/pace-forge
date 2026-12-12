@@ -400,10 +400,10 @@ fn respond_local(
     // 所以没有点位可对齐（带点位的支路在 `flow::dry_run`）。
     let cp_pairs: Vec<(f64, f64)> = Vec::new();
     let times = crate::track::sample_times(total_sec, start_ms, crate::track::SAMPLE_INTERVAL_SEC);
-    // 步行深谷只给户外跑（sportType != 1）：与 `simulate` 同一份 kin，
+    // 步行深谷全模式启用（计分跑与户外行为一致）：与 `simulate` 同一份 kin，
     // 两侧深谷/停顿位置由同一种子决定，逐点一致。
     let walk_kin = crate::track::KinParams {
-        walk_gain: if sport_type != 1 { 1.0 } else { 0.0 },
+        walk_gain: 1.0,
         ..crate::track::KinParams::default()
     };
     let track_points: Vec<crate::track::TrackPoint> = crate::track::sample_by_time(
