@@ -1004,12 +1004,39 @@ fn chord_hits_blocker(a: (f64, f64), b: (f64, f64), blockers: &[Vec<(f64, f64)>]
     false
 }
 
-/// 起步窗口前两个桶几乎是原地（GPS 刚锁定的漂移期）。
+/// 起步窗口前两个桶几乎是原地（GPS 刚锁定的漂移期）——**下界**。
 ///
-/// 真机 1390371089 前两桶合计 5.5 米、1385402168 合计 5.3 米，1386376437 与
-/// 1357699115 只有一个慢桶 4.2~4.7 米，都在这个量级。这个值是**绝对米数**，
-/// 不随全程里程缩放：它是一次性的定位漂移，不是比例现象。
+/// 真机 20 条样本的前两桶合计是 5.3 ~ 86.9 米，中位 33.2 米，≤10 米只有 2/20。
+/// 取 5.5 作下界是「物理上最保守」的一端：12 米/桶已经等于 2.4 m/s，再往上
+/// 就会撞上逐点速度闸门（`MAX_POINT_SPEED_MPS`）。
 pub const STARTUP_HOLD_M: f64 = 5.5;
+
+/// 起步窗口保持段的**上界**（米）。
+///
+/// 12 米 / 5 秒 = 2.4 m/s，落在真机「起步后立刻进正常带」的区间里，不会顶到
+/// 逐点速度上限。见 [`startup_hold_m`]。
+pub const STARTUP_HOLD_M_MAX: f64 = 12.0;
+
+/// 本条记录的起步保持距离：在 `[STARTUP_HOLD_M, STARTUP_HOLD_M_MAX]` 里按 `seed`
+/// 取一个确定值。
+///
+/// 为什么不能是固定常量：把 5.5 钉死等于让**每条记录**的前两桶都恒定在 2.x 米，
+/// 而真实数据里 ≤10 米只有 2/20（10 分位以下）。单条看没问题，跨记录完全一致
+/// 就是规律特征——同一账号连跑十几次，起步两桶一模一样。
+///
+/// 按 `seed` 取值而不是全局随机：同一组参数 + 同一 `start_ms` 必须可复现，
+/// 否则 golden 与种子扫描都会随机变红。
+#[must_use]
+pub fn startup_hold_m(seed: u64) -> f64 {
+    // splitmix64 尾段：一次混合就够，不需要引入 rand 依赖。
+    let mut x = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    // 取高 53 位的定点小数，得到 [0, 1) 的均匀值。
+    let u = (x >> 11) as f64 / (1u64 << 53) as f64;
+    STARTUP_HOLD_M + (STARTUP_HOLD_M_MAX - STARTUP_HOLD_M) * u
+}
 
 /// 起步窗口的弧长按**里程预算**重新分配。
 ///
@@ -1026,7 +1053,7 @@ pub const STARTUP_HOLD_M: f64 = 5.5;
 /// 的窗口上。窗口内没有打卡点被撑开的位置 ⇒ 打卡点留在窗口外 ⇒ 首过序不再
 /// 被压缩破坏。窗口外的点按比例铺到剩余弧长（总里程不变，主体段因此略快
 /// ——「前慢后快」正是真机的形态）。
-fn apply_startup_budget(s: &mut [f64], k: usize, target_window: f64, total_len: f64) {
+fn apply_startup_budget(s: &mut [f64], k: usize, target_window: f64, total_len: f64, hold_m: f64) {
     let n = s.len();
     if k < 2 || k > n || target_window <= 0.0 || target_window >= total_len {
         return;
@@ -1048,7 +1075,7 @@ fn apply_startup_budget(s: &mut [f64], k: usize, target_window: f64, total_len: 
     // 保持段，第 2 个桶会吃到跨度跳变的一部分，落到 27'/km。
     let hold = ((k - 1) / 2 + 1).min(k - 2);
     if hold >= 1 {
-        let hold_dist = STARTUP_HOLD_M.min(target_window);
+        let hold_dist = hold_m.min(target_window);
         for (i, v) in s.iter_mut().enumerate().take(hold + 1) {
             *v = hold_dist * (i as f64) / (hold as f64);
         }
@@ -1394,7 +1421,13 @@ pub fn sample_by_time_with_ratio(
         // 每一轮积分之后都把起步窗口按里程预算重新分配：归一化（`scale`）
         // 是全局的，会把窗口里省下的里程按比例摊回窗口外 ⇒ 不重新分配的话，
         // 窗口弧长会随迭代一路涨回全程比例。
-        apply_startup_budget(&mut s, startup_k, total_len * startup_dist_ratio, total_len);
+        apply_startup_budget(
+            &mut s,
+            startup_k,
+            total_len * startup_dist_ratio,
+            total_len,
+            startup_hold_m(seed),
+        );
     }
 
     // 单步位移封顶：收敛迭代按比例拉伸网格，顶在规则上限的那批点会被再
@@ -3753,11 +3786,15 @@ mod tests {
         assert_eq!(*ours.last().unwrap(), 21, "末点落在第 21 档");
     }
 
-    /// 起步窗口内前 1~2 个桶几乎不动（50'~80'/km），第 3 个桶回到正常带。
+    /// 起步窗口内前 1~2 个桶几乎不动，第 3 个桶回到正常带——**多个种子**都要成立。
     ///
     /// 真机 1390371089 的形态是 `3.1 / 2.4 / 24.0 / 26.7` 米。窗口内线性
     /// 平铺会让 4 个桶各拿四分之一预算（约 12 米/桶），配速图开头是一整段
     /// 偏慢的平线；这里守住「几乎不动 → 立刻正常」的形状。
+    ///
+    /// 保持距离现在按种子在 [`STARTUP_HOLD_M`, [`STARTUP_HOLD_M_MAX`]] 之间抖动
+    /// （见 [`startup_hold_m`]），所以上界取到抖动的最大一端：12 米保持段铺到
+    /// 10 秒桶里约 4~5 米（≈ 30'/km），仍是「几乎不动」，而平铺的 12 米会被拦下。
     #[test]
     fn startup_opening_buckets_recover_by_third_bucket() {
         let mlng = geo::m_per_deg_lng(30.5);
@@ -3766,34 +3803,83 @@ mod tests {
             .collect();
         let total_sec = 1440i64;
         let times = sample_times(total_sec, START_MS_SAMPLE_RATE_TESTS, SAMPLE_INTERVAL_SEC);
-        let pts = sample_by_time(
-            &path,
-            &times,
-            START_MS_SAMPLE_RATE_TESTS as u64,
-            &kinematics::KinParams::default(),
-            1000.0 / (10.0 * 60.0),
-            1000.0 / (4.0 * 60.0),
-            &[],
-            &[],
-        );
-        let coord_times: Vec<_> = pts.iter().map(|p| (p.lat, p.lon, p.time_ms)).collect();
-        let buckets = speed_buckets(&coord_times, START_MS_SAMPLE_RATE_TESTS, total_sec);
-        let first: Vec<f64> = buckets.iter().take(4).map(|b| b.distance).collect();
-        println!("[startup] 前 4 桶 {first:?}");
-        // 50'~80'/km 对应 10 秒桶 2.08~3.34 米。
-        for (i, &d) in first[..2].iter().enumerate() {
+        for k in 0..8u64 {
+            let seed = START_MS_SAMPLE_RATE_TESTS as u64 + k * 7919;
+            let pts = sample_by_time(
+                &path,
+                &times,
+                seed,
+                &kinematics::KinParams::default(),
+                1000.0 / (10.0 * 60.0),
+                1000.0 / (4.0 * 60.0),
+                &[],
+                &[],
+            );
+            let coord_times: Vec<_> = pts.iter().map(|p| (p.lat, p.lon, p.time_ms)).collect();
+            let buckets = speed_buckets(&coord_times, START_MS_SAMPLE_RATE_TESTS, total_sec);
+            let first: Vec<f64> = buckets.iter().take(4).map(|b| b.distance).collect();
+            println!(
+                "[startup] hold {:.2}m seed {seed} 前 4 桶 {first:?}",
+                startup_hold_m(seed)
+            );
+            for (i, &d) in first[..2].iter().enumerate() {
+                assert!(
+                    (1.5..=6.0).contains(&d),
+                    "第 {} 桶 {d:.1}m 不在起步保持段（≈ 30'/km 以上慢）",
+                    i + 1
+                );
+            }
+            // 正常带 4'~10'/km 对应 10 秒桶 16.7~41.7 米。
             assert!(
-                (2.08..=3.34).contains(&d),
-                "第 {} 桶 {d:.1}m 不在 50'~80'/km",
-                i + 1
+                (16.7..=41.7).contains(&first[2]),
+                "第 3 桶 {:.1}m 没回到正常带（4'~10'/km）",
+                first[2]
             );
         }
-        // 正常带 4'~10'/km 对应 16.7~41.7 米。
-        assert!(
-            (16.7..=41.7).contains(&first[2]),
-            "第 3 桶 {:.1}m 没回到正常带（4'~10'/km）",
-            first[2]
+    }
+
+    /// 起步保持距离：可复现、落在带内、跨种子确实散开。
+    ///
+    /// 固定常量会让每条记录的前两桶一模一样（真机 ≤10m 只有 2/20，等于全落在
+    /// 10 分位以下）。这里守住「按种子散开且同种子不变」。
+    #[test]
+    fn startup_hold_m_jitters_per_seed() {
+        assert_eq!(
+            startup_hold_m(42),
+            startup_hold_m(42),
+            "同一种子必须给出同一个值（golden 与种子扫描靠这个可复现）"
         );
+        let vals: Vec<f64> = (0..512u64).map(|i| startup_hold_m(i * 1_000_003)).collect();
+        for &v in &vals {
+            assert!(
+                (STARTUP_HOLD_M..=STARTUP_HOLD_M_MAX).contains(&v),
+                "保持距离 {v:.3}m 跑出带外"
+            );
+        }
+        let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = vals.iter().copied().fold(0.0, f64::max);
+        let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+        assert!(
+            lo < STARTUP_HOLD_M + 0.5 && hi > STARTUP_HOLD_M_MAX - 0.5,
+            "两端没铺到：{lo:.2}~{hi:.2}"
+        );
+        assert!(
+            (mean - f64::midpoint(STARTUP_HOLD_M, STARTUP_HOLD_M_MAX)).abs() < 0.5,
+            "均值 {mean:.2} 应贴着带中点"
+        );
+        assert!(
+            vals.windows(2).any(|w| (w[0] - w[1]).abs() > 1.0),
+            "相邻种子不许退化成常量"
+        );
+    }
+
+    /// 起步窗口时长边界：20 秒整给 0，21 秒起给 2 秒，40 秒封顶。
+    #[test]
+    fn startup_sec_boundaries() {
+        assert_eq!(startup_sec(20), 0, "20 秒以内不给起步窗口");
+        assert_eq!(startup_sec(21), 2, "21 秒给 1/10");
+        assert_eq!(startup_sec(400), STARTUP_SEC_CAP);
+        assert_eq!(startup_sec(1440), STARTUP_SEC_CAP, "长时长不外推");
     }
 
     /// 起步压平只动「窗口内那一段」，窗口外的点距比例（速度信息）必须保住。
