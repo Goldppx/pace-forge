@@ -148,19 +148,12 @@ pub fn simulate(points: &[(f64, f64, i64)], p: &SimParams) -> Result<SimResult, 
             elapsed_km += v * dts[i - 1] / 1000.0;
         }
         let fat = fatigue_from_km(elapsed_km);
-        // 目标步频走 biomech::gait：标定区间（≥2.0 m/s）是同一条回归
-        // `34.4 + 44.5v` 带疲劳衰减，行为不变。慢速跑（巡航 <2.0 m/s）
-        // 有两个差异：一是回归不许外推（12:00/km 外推出 96 步/分、被下限
-        // 夹平，实测真机 179，issue #7）；二是步频不跟着**瞬时**速度扫——
-        // 真机慢跑的步频顶在一个稳值上，速度的起伏全由步幅吸收（#7 真机
-        // 步频曲线近似水平线）。所以慢速跑的目标步频按巡航速度取一次，
-        // 之后只随疲劳度缓降；瞬时速度仍走 `speeds`，步幅在下面第 ③ 步
-        // 由等式反解，自动吸收全部起伏。
-        let target_v = if v_cruise >= super::biomech::GAIT_REGRESSION_FLOOR_MPS {
-            v
-        } else {
-            v_cruise
-        };
+        // 目标步频走 biomech::gait，跟随**瞬时**速度：2026-12 设备的实测
+        // 步频曲线随速度摆动（106~160 带、冲刺 220），不是旧设备的水平线
+        // ——速度起伏由步频与步幅共同吸收（等式恒成立，第 ③ 步反解）。
+        // 旧设备口径（慢跑步频顶稳、步幅吸收全部起伏）可用 PACE_CAD_*
+        // 配置恢复，但步频跟随行为是设备无关的显示形态。
+        let target_v = v;
         let mut cad_target = super::biomech::gait(target_v, fat).cadence;
         // 近静止（v < 0.2 m/s）：真机站住时计步器几乎不计数。原实现给整个
         // 站停时段按慢速锚点（~179 步/分）计步，而 retime 会把一个 0.06 m/s
@@ -180,13 +173,15 @@ pub fn simulate(points: &[(f64, f64, i64)], p: &SimParams) -> Result<SimResult, 
         // 早先用 θ=0.20（相关时间 5s），10 秒粒度下已经衰减到 0.14，等于白噪声。
         // θ=0.07（相关时间 14s）保留惯性；σ 必须够大，否则序列被积分平滑成
         // 近乎常数（实测标准差 0.86 步 / 2.7%），真人 10 秒步数有 5~10% 抖动。
+        // σ=5.2（稳态 sd ≈ 14）：2026-12 设备实测步频柱在 106~160 一带摆动
+        // （均值 129 ± 30），旧 σ 3.2（sd 8.6）抖不出这个幅度。
         0.07,
-        3.2,
+        5.2,
         // 下限 15：给「近静止 ≈ 0 步」的目标留出空间。正常跑步的目标
-        // ≥110，OU 波动（σ 3.2、θ 0.07 → 稳态 sd ≈ 8.6）远够不到 15，
-        // 对主体是无操作；只有站停缩放后的目标（→0）会真正贴底。
+        // ≥95，OU 波动（σ 5.2、θ 0.07 → 稳态 sd ≈ 14）对主体是无操作；
+        // 只有站停缩放后的目标（→0）会真正贴底。
         15.0,
-        215.0,
+        220.0,
     );
 
     // ③ 步幅：由等式反解，保证 v = cadence/60 * stride 成立
@@ -616,10 +611,10 @@ pub fn validate(r: &SimResult, p: &SimParams) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// 慢速跑（巡航 <2.0 m/s）的步频不跟瞬时速度扫：真机慢跑步频顶在
-    /// 179 一带的稳值上（issue #7），速度起伏全由步幅吸收。
+    /// 慢速跑的步频跟随瞬时速度（2026-12 设备口径：步频柱 106~160 随速度
+    /// 摆动），均值落在 gait(巡航) 一带，步幅由等式吸收剩余起伏。
     #[test]
-    fn slow_run_cadence_is_pinned_and_stride_absorbs() {
+    fn slow_run_cadence_follows_speed_and_stride_absorbs() {
         // 12:00/km：118 个 4.91s 网格点（≈575s），每段 6.84m（≈800m），
         // 时间轴与里程、巡航速度互相自洽
         let n = 118;
@@ -643,15 +638,15 @@ mod tests {
         let sim = simulate(&pts, &sp).expect("simulate");
         let mean_cad = sim.cadences.iter().sum::<f64>() / sim.cadences.len() as f64;
         assert!(
-            (165.0..=185.0).contains(&mean_cad),
-            "慢速跑平均步频 {mean_cad:.1} 应在 179 一带（真机 179），不是 100 出头"
+            (108.0..=126.0).contains(&mean_cad),
+            "慢速跑平均步频 {mean_cad:.1} 应在 gait(1.39)=117 一带（2026-12 标定）"
         );
         let stride_mean = sim.strides.iter().sum::<f64>() / sim.strides.len() as f64;
         assert!(
-            (0.40..=0.62).contains(&stride_mean),
-            "慢速跑平均步幅 {stride_mean:.3} 应在 0.47 一带（真机 0.47m），不是 0.7+"
+            (0.62..=0.80).contains(&stride_mean),
+            "慢速跑平均步幅 {stride_mean:.3} 应在 0.71 一带（2026-12 标定），不是 0.47"
         );
-        // 步频序列的离散度：顶在稳值上，OU 只带小抖动
+        // 步频序列的离散度：OU 惯性保留（θ=0.07），不退化成白噪声
         let sd = {
             let m = mean_cad;
             (sim.cadences.iter().map(|c| (c - m) * (c - m)).sum::<f64>()
@@ -660,7 +655,7 @@ mod tests {
         };
         assert!(
             sd < 25.0,
-            "步频 sd {sd:.1} 过大：瞬时速度不该拖着步频来回扫"
+            "步频 sd {sd:.1} 过大：OU 惯性丢失，退化成白噪声"
         );
     }
 

@@ -266,23 +266,32 @@ pub fn pace_profile(
     // ① OU 均值回归 + 热身 ramp + 长波漂移 + 疲劳衰减
     //
     // 真人跑步的配速不是围绕一个恒定均值白抖：状态好坏、路段、跟不跟人，
-    // 会让配速整段几分钟地起伏（长波漂移，两个随机相位/周期的正弦叠加，
-    // 总偏差 ±4% 以内）；后半程还会比前半程慢一点（线性疲劳，2~4%）。
-    // OU 逐点噪声叠在**漂移的均值**上，曲线才有「大波套小波」的层次。
+    // 会让配速整段几分钟地起伏（长波漂移，两个随机相位/周期的正弦叠加）；
+    // 后半程还会比前半程慢一点（线性疲劳）。OU 逐点噪声叠在**漂移的均值**
+    // 上，曲线才有「大波套小波」的层次。
     let t_total: f64 = dts.iter().sum::<f64>().max(1e-6);
     // 真实感渐入：20 分钟以下完全关闭（速度统计与真机标定样本同口径——
     // `evidence/` 的标定记录全是 5~18 分钟短跑，补桥步长、起步预算、首过序
     // 都对速度分布敏感），20→30 分钟线性爬满。用户实际刷的长跑全程享有
     // 完整的状态起伏。
     let realism = ((t_total - 1200.0) / 600.0).clamp(0.0, 1.0);
+    // 长跑的逐点抖动收紧到相对 sd ~17%（σ = 0.055×v0 → 稳态 sd = 0.19×v0）：
+    // 2026-12 真机对照（9'50" 全程）的主体是一条 1.4~1.9 m/s 的密集带，
+    // 大起大落来自**步行刺/漂移/冲刺爆发**这些结构性事件，不是对称白噪声。
+    // 对称 σ 开太大（旧 43%）会把配速图抖成上下对称的锯齿，真机不是这个形。
+    if realism > 0.0 {
+        sigma = sigma.min(0.055 * v0);
+    }
     // ⚠️ 参数抽取也必须门控：固定种子的标定测试对随机数流的顺序敏感，
     // 即使幅度为 0，多抽 7 个随机数也会让后续所有采样点挪位，擦线过的
     // 断言（补桥步长/起步窗口/首过序）当场翻车。realism = 0 时一个都不抽。
     let (ph1, ph2, a1, a2, w1, w2, fat_dec) = if realism > 0.0 {
         let p1 = rng.random::<f64>() * std::f64::consts::TAU;
         let p2 = rng.random::<f64>() * std::f64::consts::TAU;
-        let aa1 = (0.02 + rng.random::<f64>() * 0.02) * realism; // 长波振幅 2~4%
-        let aa2 = (0.008 + rng.random::<f64>() * 0.007) * realism; // 中波振幅 0.8~1.5%
+        // 长波振幅 8~16%：真机每公里分段配速 13'20"/9'33"/5'28"——
+        // 公里级的均值起伏是 ±20% 量级，旧 2~4% 完全不够看。
+        let aa1 = (0.08 + rng.random::<f64>() * 0.08) * realism;
+        let aa2 = (0.02 + rng.random::<f64>() * 0.015) * realism;
         // 长波周期 0.4~0.8 个全程，中波周期 0.15~0.35 个全程
         let ww1 = std::f64::consts::TAU / (t_total * (0.4 + rng.random::<f64>() * 0.4)).max(60.0);
         let ww2 = std::f64::consts::TAU / (t_total * (0.15 + rng.random::<f64>() * 0.2)).max(40.0);
@@ -511,24 +520,89 @@ pub fn pace_profile(
                 }
             }
 
-            // 低配速点（步行谷/磨蹭/站停）吃掉的里程摊给其余「跑」的点，
-            // 保持总里程精确。**均匀摊**（每点同一 m/s 增量）：按剩余空间加权
+            // ④d 微歇刺：真机配速图（9'50" 全程）的红色下刺**非常密集**——
+            // 大约每 1.5~3 分钟就有一段 2~6 点的短暂减速（喘口气、挪到路边、
+            // 等个红灯），谷底 0.45~0.65×巡航（快走，仍在走距离）。这是真机
+            // 与旧模拟最扎眼的形态差：旧模型只有 1~2 段宽谷 + 孤立站停，
+            // 密度差一个数量级。只给 ≥20 分钟的跑安排。
+            if t_total >= 1200.0 {
+                let base = (t_total / 150.0) as usize; // 约每 2.5 分钟 1 次
+                let dips = (base + (rng.random::<f64>() * 3.0) as usize).max(2);
+                for _ in 0..dips {
+                    let len = 2 + (rng.random::<f64>() * 5.0) as usize; // 2..6
+                    if hi <= lo + len {
+                        break;
+                    }
+                    let start =
+                        lo + (rng.random::<f64>() * ((hi - len - lo) as f64)) as usize;
+                    let end = start + len;
+                    if excluded_within(&stalled_mark, start, end, 4) {
+                        continue;
+                    }
+                    // 谷底 0.45~0.65×巡航，带 3 点进出坡道；谷内 ±10% 碎步。
+                    let dip_v = v0 * (0.45 + rng.random::<f64>() * 0.20);
+                    for i in start..end.min(w.len()) {
+                        let k = i - start;
+                        let from_end = end - 1 - i;
+                        let ramp = match k.min(from_end) {
+                            0 => 0.70,
+                            1 => 0.90,
+                            _ => 1.0,
+                        };
+                        let jitter = 0.90 + rng.random::<f64>() * 0.20;
+                        w[i] = (dip_v * ramp * jitter).min(w[i]);
+                        stalled_mark[i] = true;
+                    }
+                }
+            }
+
+            // ④e 冲刺爆发：真机「最快配速 4'11"」（≈2.3×巡航）来自途中某段
+            // 突然的加速爆发——2~4 个采样点顶到生理上限。长跑 60% 概率安排
+            // 1 次。爆发**添加**里程，下面的摊派循环对超出目标的方向对称处理。
+            let mut boosted_mark = vec![false; w.len()];
+            if t_total >= 1200.0 && rng.random::<f64>() < 0.6 && hi > lo + 4 {
+                let len = 2 + (rng.random::<f64>() * 3.0) as usize; // 2..4
+                let start = lo + (rng.random::<f64>() * ((hi - len - lo) as f64)) as usize;
+                let end = start + len;
+                if !excluded_within(&stalled_mark, start, end, 4) {
+                    for i in start..end.min(w.len()) {
+                        let k = i - start;
+                        let from_end = end - 1 - i;
+                        let ramp = if k.min(from_end) == 0 { 0.85 } else { 1.0 };
+                        let cap = caps.get(i).copied().unwrap_or(ceil);
+                        let burst = (v0 * (2.0 + rng.random::<f64>() * 0.35) * ramp).min(cap);
+                        w[i] = burst.max(w[i]);
+                        boosted_mark[i] = true;
+                    }
+                }
+            }
+
+            // 低配速点（步行谷/磨蹭/站停/微歇）吃掉的里程、冲刺爆发多出的
+            // 里程，都摊给其余「跑」的点（爆发点除外，别把尖刺摊平），保持
+            // 总里程精确。**均匀摊**（每点同一 m/s 增量）：按剩余空间加权
             // 会把增量堆到本来最快的点上，补段步长超出真机观测上限；均匀摊
-            // 只抬均值、不改变主体相对形状。不能回头再跑一次 `fit_capped`
-            // ——它会把低于 floor 的点抬回 floor，等于白做。
+            // 只抬均值、不改变主体相对形状。两个方向对称：缺口往正摊、
+            // 盈余往负摊（respecting floor/cap）。
             let mut deficit =
                 dist_goal - w.iter().zip(dts).map(|(a, b)| a * b).sum::<f64>();
-            for _pass in 0..16 {
-                if deficit <= 0.5 {
+            for _pass in 0..24 {
+                if deficit.abs() <= 0.5 {
                     break;
                 }
-                let free: Vec<usize> =
-                    (0..w.len()).filter(|&i| !stalled_mark[i]).collect();
+                let free: Vec<usize> = (0..w.len())
+                    .filter(|&i| {
+                        if deficit > 0.0 {
+                            !stalled_mark[i]
+                        } else {
+                            !stalled_mark[i] && !boosted_mark[i]
+                        }
+                    })
+                    .collect();
                 if free.is_empty() {
                     break;
                 }
                 let mut gained = 0.0f64;
-                // 均匀摊：每点同一速度增量 Δ，Σ Δ·dt = deficit
+                // 均匀摊：每点同一速度增量 Δ，Σ Δ·dt = ±deficit
                 let dt_sum: f64 = free.iter().map(|&i| dts[i]).sum();
                 if dt_sum <= 1e-9 {
                     break;
@@ -536,12 +610,16 @@ pub fn pace_profile(
                 let delta = deficit / dt_sum;
                 for &i in &free {
                     let dt = dts[i];
-                    let cap = caps.get(i).copied().unwrap_or(ceil);
-                    let a = delta.min((cap - w[i]).max(0.0));
+                    let (lo_b, hi_b) = if deficit > 0.0 {
+                        (w[i], caps.get(i).copied().unwrap_or(ceil))
+                    } else {
+                        (floor, w[i])
+                    };
+                    let a = delta.clamp(lo_b - w[i], hi_b - w[i]);
                     w[i] += a;
                     gained += a * dt;
                 }
-                if gained <= 1e-9 {
+                if gained.abs() <= 1e-9 {
                     break;
                 }
                 deficit -= gained;
@@ -961,10 +1039,12 @@ mod tests {
             .collect();
         let dts = vec![5.0; n - 1];
         let w = pace_profile(&pts, 2.15, &dts, 4650.0, 7, &KinParams::default(), 1.0, 6.0, 1.0);
-        let slow = w.iter().filter(|v| **v < 0.9).count();
+        // walk_gain=0 时没有步行深谷（<0.5 的近停点只剩站停段 2~6 点 × 1~2 段）；
+        // 微歇刺（④d）的谷底 0.45~0.65×巡航在此 ≈0.97~1.40，不会掉进 <0.5。
+        let slow = w.iter().filter(|v| **v < 0.5).count();
         assert!(
             (2..=12).contains(&slow),
-            "默认配置低配速点 {slow} 个（应只有 1~2 段连续站停）"
+            "默认配置近停点 {slow} 个（应只有 1~2 段站停）"
         );
     }
 }
