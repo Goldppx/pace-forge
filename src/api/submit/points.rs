@@ -400,11 +400,23 @@ pub fn point_json_full(
     // 地形倍频不缩——海拔区间是调用方给的真实地形，慢跑也该走完这个区间。
     let fast_amp = 1.8f64.min(half * 0.25) * alt_scale;
     let white_amp = 0.2f64.min(half * 0.04) * alt_scale;
-    let altitude = (base
-        + octave(0xA1, (n_pts / 3.0).max(10.0), half * 0.45) // 大尺度地形漂移
-        + octave(0xB2, (n_pts / 9.0).max(4.0), half * 0.22) // 中尺度丘陵
-        + fast_amp * (fi * 0.95 * alt_scale + ph(3)).sin() // 传感器高频
-        + ctrl(0xD4, idx as u64) * white_amp) // 逐点 GPS 白噪声
+    let altitude = if crate::track::replay::replay_enabled() {
+        // 第五代：地形形态直接**回放真机海拔曲线**（`track::replay_data::
+        // ALT_SHAPE`，2026-12-14 真机 245.6~305.9m 的宽幅无周期起伏，
+        // 归一化后映射到调用方的海拔区间）。值噪声倍频是随机丘陵，能骗过
+        // 统计检验但骗不过眼睛：与真机曲线并排一放，周期感与起伏节奏的
+        // 差异一眼可辨。传感器高频 + 逐点白噪保留（统计量按真机标定）。
+        let u = if n_pts > 1.0 { fi / (n_pts - 1.0) } else { 0.0 };
+        lo + (hi - lo) * crate::track::replay::altitude_shape(u)
+            + fast_amp * (fi * 0.95 * alt_scale + ph(3)).sin() // 传感器高频
+            + ctrl(0xD4, idx as u64) * white_amp // 逐点 GPS 白噪声
+    } else {
+        base
+            + octave(0xA1, (n_pts / 3.0).max(10.0), half * 0.45) // 大尺度地形漂移
+            + octave(0xB2, (n_pts / 9.0).max(4.0), half * 0.22) // 中尺度丘陵
+            + fast_amp * (fi * 0.95 * alt_scale + ph(3)).sin() // 传感器高频
+            + ctrl(0xD4, idx as u64) * white_amp // 逐点 GPS 白噪声
+    }
     .clamp(lo, hi);
 
     // `stepDistance`：真机是**整场一个常量**（唯一值集合

@@ -270,28 +270,65 @@ pub(super) fn sample_stage(
     // 几何质量足够时，在打卡点之间沿最终折线重新分配主体采样位置。
     // 时间戳、打卡点和走过的折线都保持；几何路线本身已严重缩水时不靠
     // 采样补救，避免把路线规划的错误伪装成配速问题。
-    let before_smooth = len_of(&track_points);
-    if (before_smooth - p.distance_m).abs() / p.distance_m.max(1.0) <= 0.10 {
-        let fixed: Vec<usize> = snap
-            .items
-            .iter()
-            .filter(|s| s.after_m <= 0.5)
-            .map(|s| s.index)
-            .collect();
-        let moved = crate::track::redistribute_body_samples(
-            &mut track_points,
-            start_ms,
-            p.duration_sec,
-            &fixed,
-            p.distance_m,
-            v_floor,
-            v_ceil,
-        );
-        if moved > 0 {
-            log(&format!(
-                "√ [pace] 沿原轨迹重分配主体采样位置 {moved} 点，保留打卡点与时间戳"
-            ));
+    //
+    // 真机模板回放模式下**整段跳过**：重分配把锚点之间的采样点按弧长
+    // 均匀重铺（等价于段内匀速），会把回放进几何的配速形状（漂移、
+    // 停步/踱步窗口）抹平。回放剖面的逐点速度本来就在真机实测范围内，
+    // 不需要这道「坏段修复」。
+    if !crate::track::replay::replay_enabled() {
+        let before_smooth = len_of(&track_points);
+        if (before_smooth - p.distance_m).abs() / p.distance_m.max(1.0) <= 0.10 {
+            let fixed: Vec<usize> = snap
+                .items
+                .iter()
+                .filter(|s| s.after_m <= 0.5)
+                .map(|s| s.index)
+                .collect();
+            let moved = crate::track::redistribute_body_samples(
+                &mut track_points,
+                start_ms,
+                p.duration_sec,
+                &fixed,
+                p.distance_m,
+                v_floor,
+                v_ceil,
+            );
+            if moved > 0 {
+                log(&format!(
+                    "√ [pace] 沿原轨迹重分配主体采样位置 {moved} 点，保留打卡点与时间戳"
+                ));
+            }
         }
+    }
+
+    // 设备噪声注入：OU 相关的 GPS 定位抖动（真机模板回放的关键组成部分）。
+    //
+    // 真机采样点是「真实位置 + 定位误差」，误差 OU 相关（相关时间 ~25s），
+    // 逐点位移噪声 sd≈1m：它同时制造逐点 speed 字段围绕配速曲线的锯齿
+    // （红线纹理）与 ΔtotalDis 的逐点起伏（真机 14.90±9.44m 的微观部分）。
+    // 必须放在**全部几何修正之后、real_len 重算之前**：抖动改变坐标，
+    // totalDis 要与最终几何同源；打卡点（pinned）不抖，命中判定不受影响。
+    if crate::track::replay::replay_enabled() {
+        // 与 `sample_by_time` 同一个 seed（start_ms）：回放剖面与抖动同源可复现。
+        let jittered = crate::track::replay::gps_jitter(&mut track_points, start_ms as u64, &pinned);
+        if jittered > 0 && !blockers_used.is_empty() {
+            // 抖动可能把个别点擦回禁区边缘，按 1.2m 余量推出去（点数不变）。
+            let mut flat: Vec<(f64, f64)> =
+                track_points.iter().map(|q| (q.lat, q.lon)).collect();
+            let pushed = crate::track::fence_route::nudge_outside(&mut flat, blockers_used, 1.2);
+            for (tp, (la, ln)) in track_points.iter_mut().zip(flat.iter()) {
+                tp.lat = *la;
+                tp.lon = *ln;
+            }
+            if pushed > 0 {
+                log(&format!(
+                    "√ [block] GPS 抖动后 {pushed} 个点擦到禁区边界，已推出 1.2m"
+                ));
+            }
+        }
+        log(&format!(
+            "√ [noise] GPS 定位抖动注入 {jittered} 点（OU σ0.9m/轴，逐点位移噪声 sd≈1m）"
+        ));
     }
 
     // 压平后点都落在原折线上，弧长总和几乎不变，但报文的 totalDis 必须

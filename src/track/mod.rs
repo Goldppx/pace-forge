@@ -47,6 +47,8 @@ pub mod geo;
 pub mod kinematics;
 pub mod planner;
 pub mod preflight;
+pub mod replay;
+pub mod replay_data;
 pub mod roadnet;
 pub mod simulate;
 pub mod spline;
@@ -1256,6 +1258,18 @@ pub fn sample_by_time_with_ratio(
         .max(floor + 0.1);
 
     // 弧长初值等分，再迭代两轮让「按位置取点 → 速度剖面 → 按速度积分」自洽
+    // 第五代（真机模板回放）：回放是**纯函数**——只依赖 `(seed, t)`，
+    // 不依赖点位位置，两轮迭代取到同一条曲线，不存在「弯道限速依赖
+    // 取点位置」的耦合，迭代只为几何修点服务。
+    // `floor`/`ceil` 是服务端策略口径；模板形状来自被服务端接受过的
+    // 真机记录（其停步/慢走段本来就低于策略下限），不再拿策略区间硬卡
+    // 逐点速度——`preflight` 的 `PACE_OUT` 看的是**平均**配速，仍由
+    // 末尾的「累计弧长归一」保证贴着目标。
+    let replay_ctx = replay::ReplayCtx {
+        total_sec,
+        v0,
+        seed,
+    };
     let mut s: Vec<f64> = (0..n)
         .map(|i| total_len * i as f64 / (n - 1) as f64)
         .collect();
@@ -1266,8 +1280,15 @@ pub fn sample_by_time_with_ratio(
     let startup_k = startup_point_count(times_ms, times_ms[0], total_sec as i64);
     for _ in 0..2 {
         let pts: Vec<(f64, f64)> = s.iter().map(|&x| point_at_arc(path, &arc, x)).collect();
-        let speeds =
-            kinematics::pace_profile(&pts, v0, &dts, total_len, seed, kin, floor, ceil, 1.0);
+        let speeds = if replay::replay_enabled() {
+            dts.iter().scan(0.0f64, |t, &dt| {
+                let mid = *t + dt * 0.5;
+                *t += dt;
+                Some(replay::speed_at(&replay_ctx, mid))
+            }).collect()
+        } else {
+            kinematics::pace_profile(&pts, v0, &dts, total_len, seed, kin, floor, ceil, 1.0)
+        };
         let mut cum = 0.0f64;
         let mut ns = Vec::with_capacity(n);
         ns.push(0.0);
