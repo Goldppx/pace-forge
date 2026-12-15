@@ -127,7 +127,7 @@ const EXIT_AUTH: i32 = 4;
 fn exit_code_for(e: &pace_forge::error::Error) -> i32 {
     use pace_forge::error::ErrorKind;
     match e {
-        ErrorKind::Auth(_) => EXIT_AUTH,
+        ErrorKind::Auth(_) | ErrorKind::DeviceLock(_) => EXIT_AUTH,
         ErrorKind::RateLimit(_) => 5,
         ErrorKind::Network(_) => 6,
         ErrorKind::Protocol { .. } => 7,
@@ -304,6 +304,7 @@ fn main() {
             }
         },
         "export-records" => do_export_records(&args[1..]),
+        "schedule" => do_schedule(&args[1..]),
         "version" | "-V" | "--version" => {
             println!("pace-forge {}", pace_forge::VERSION);
         }
@@ -345,6 +346,9 @@ fn main() {
             println!(
                 "  pace-forge tracks <json> [--top N]  两两重合矩阵，区分同向与反向；--top 只看前 N 对"
             );
+            println!("  pace-forge schedule show       打印定时计划与今日状态");
+            println!("  pace-forge schedule import [--file 路径] [--replace]  从 crontab 生成计划");
+            println!("  pace-forge schedule spread [--gap 5] [--start 06:59]  预览一键分散的槽位");
             println!("  pace-forge version             版本号");
             println!();
             println!("规则：开始 + 用时 + 5s 余量 ≤ 现在，最多往前补 3 天。");
@@ -1272,6 +1276,249 @@ fn log_export(i: usize, total: usize, rrid: Option<i64>, pts: usize) {
         "  [{i}/{total}] rrid={} 轨迹 {pts} 点",
         rrid.map_or_else(|| "-".into(), |r| r.to_string())
     );
+}
+
+/// 定时计划子命令：查看、从 crontab 导入、预览一键分散。
+fn do_schedule(rest: &[String]) {
+    use pace_forge::web::schedule;
+    let sub = rest.first().map_or("show", std::string::String::as_str);
+    match sub {
+        "show" => match schedule::load_config() {
+            Ok(cfg) => {
+                println!(
+                    "间隔 {} 分钟 / 宽限 {} 分钟 / 干跑 {}",
+                    cfg.gap_min,
+                    cfg.grace_min,
+                    if cfg.dry_run { "是" } else { "否" }
+                );
+                println!("计划文件: {}", schedule::config_path().display());
+                if cfg.plans.is_empty() {
+                    println!("（没有计划）");
+                    return;
+                }
+                let state = schedule::load_state().unwrap_or_default();
+                let today = schedule::today_key(now_ms());
+                println!(
+                    "{:<14} {:<6} {:<8} {:<4} 今日",
+                    "账号", "槽位", "星期", "启用"
+                );
+                for p in &cfg.plans {
+                    let status = state
+                        .days
+                        .get(&today)
+                        .and_then(|m| m.get(&p.uid))
+                        .map_or_else(|| "待执行".to_string(), |e| e.status.clone());
+                    println!(
+                        "{:<14} {:<6} {:<8} {:<4} {}",
+                        p.uid,
+                        p.slot,
+                        p.days_of_week,
+                        if p.enabled { "是" } else { "否" },
+                        status
+                    );
+                }
+            }
+            Err(e) => {
+                eprintln!("读取计划失败: {e}");
+                std::process::exit(exit_code_for(&e));
+            }
+        },
+        "import" => {
+            // `--file` 出现但缺值（或下一个是别的 flag）时直接报错，
+            // 不能静默回退去读系统 crontab，否则可能导入错来源。
+            let Ok(file) = strict_flag_value(rest, "--file") else {
+                eprintln!("--file 需要一个路径参数");
+                std::process::exit(2);
+            };
+            let replace = rest.iter().any(|a| a == "--replace");
+            let text = match file {
+                Some(path) => match std::fs::read_to_string(&path) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("读 {path} 失败: {e}");
+                        std::process::exit(2);
+                    }
+                },
+                None => match crontab_text() {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(2);
+                    }
+                },
+            };
+            let report = schedule::import_crontab_report(&text);
+            for w in &report.warnings {
+                eprintln!("! {w}");
+            }
+            if report.plans.is_empty() {
+                eprintln!("没有可导入的 run-web.sh 行，计划未改动");
+                std::process::exit(1);
+            }
+            let mut cfg = if replace {
+                schedule::ScheduleConfig::default()
+            } else {
+                match schedule::load_config() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("读取计划失败: {e}");
+                        std::process::exit(exit_code_for(&e));
+                    }
+                }
+            };
+            let mut added = 0usize;
+            let mut kept = 0usize;
+            for plan in report.plans {
+                if !replace && cfg.plans.iter().any(|p| p.uid == plan.uid) {
+                    // 已存在的账号保留用户调过的槽位/区间/启用状态，不被导入草稿覆盖。
+                    kept += 1;
+                    println!("= {} 已存在，保留当前计划", plan.uid);
+                    continue;
+                }
+                println!(
+                    "+ {} → {}（{}，默认停用）",
+                    plan.uid, plan.slot, plan.days_of_week
+                );
+                cfg.plans.retain(|p| p.uid != plan.uid);
+                cfg.plans.push(plan);
+                added += 1;
+            }
+            if added == 0 {
+                println!("没有新增计划，文件未改动");
+                return;
+            }
+            if let Err(e) = schedule::save_config(&cfg) {
+                eprintln!("保存计划失败: {e}");
+                std::process::exit(exit_code_for(&e));
+            }
+            println!(
+                "已写入 {}（新增 {added} 条，保留已有 {kept} 条，共 {} 条）",
+                schedule::config_path().display(),
+                cfg.plans.len()
+            );
+            println!(
+                "距离与时长已按中心值展开成区间（±{:.0}% / ±{:.0}%），均值不变",
+                schedule::IMPORT_DISTANCE_SPREAD * 100.0,
+                schedule::IMPORT_DURATION_SPREAD * 100.0
+            );
+            println!(
+                "导入的计划默认停用：请先核对槽位、星期与门槛，建议先开「干跑」对照，确认后再启用"
+            );
+            println!("确认内置调度正常后再删除系统 crontab，避免两边同时提交");
+            println!("首批记录如需更贴近本人历史，可在控制台按账号重新采样");
+            println!("Web 控制台重启后按新计划调度");
+        }
+        "spread" => {
+            let gap = flag_int(rest, "--gap", schedule::GAP_MIN_DEFAULT);
+            let start = match strict_flag_value(rest, "--start") {
+                Ok(None) => None,
+                Ok(Some(raw)) => {
+                    let Some(m) = schedule::parse_hms_minutes(&raw) else {
+                        eprintln!("参数错误：--start 的值「{raw}」不是 HH:MM");
+                        std::process::exit(2);
+                    };
+                    Some(m)
+                }
+                Err(()) => {
+                    eprintln!("参数错误：--start 后面要跟 HH:MM");
+                    std::process::exit(2);
+                }
+            };
+            let default_window = schedule::Window {
+                start_min: 6 * 60 + 30,
+                end_min: 22 * 60,
+            };
+            let window = match strict_flag_value(rest, "--window") {
+                Ok(None) => default_window,
+                Ok(Some(raw)) => {
+                    let Some(w) = parse_window(&raw) else {
+                        eprintln!("参数错误：--window 的值「{raw}」应为 HH:MM-HH:MM");
+                        std::process::exit(2);
+                    };
+                    w
+                }
+                Err(()) => {
+                    eprintln!("参数错误：--window 后面要跟 HH:MM-HH:MM");
+                    std::process::exit(2);
+                }
+            };
+            let cfg = match schedule::load_config() {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("读取计划失败: {e}");
+                    std::process::exit(exit_code_for(&e));
+                }
+            };
+            if !cfg.plans.iter().any(|p| p.enabled) {
+                println!("（没有启用的计划）");
+                return;
+            }
+            // 命令行拿不到学校窗口，统一用 --window 给出的那一个。
+            let windows: std::collections::HashMap<String, Option<schedule::Window>> = cfg
+                .plans
+                .iter()
+                .map(|p| (p.uid.clone(), Some(window)))
+                .collect();
+            let start = start.or_else(|| schedule::default_spread_start(&cfg, &windows));
+            let (common, out) = schedule::plan_spread(&cfg, &windows, gap, start);
+            println!(
+                "窗口 {}–{}，起始 {}，间隔 {} 分钟，本次排入 {} 个（时段容量 {}；贪心预览，可手动调整）",
+                schedule::fmt_min(common.start_min),
+                schedule::fmt_min(common.end_min),
+                start.map_or_else(|| "自动".to_string(), schedule::fmt_min),
+                gap.max(1),
+                out.placed.len(),
+                out.capacity
+            );
+            for p in &out.placed {
+                println!("  {} → {}", p.uid, schedule::fmt_min(p.slot));
+            }
+            for d in &out.dropped {
+                println!("  {} 排不下：{}", d.uid, d.reason);
+            }
+        }
+        other => {
+            eprintln!("未知子命令: {other}\n用法: pace-forge schedule [show|import|spread] [选项]");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// 解析 `HH:MM-HH:MM` 窗口。
+fn parse_window(raw: &str) -> Option<pace_forge::web::schedule::Window> {
+    let (a, b) = raw.split_once('-')?;
+    Some(pace_forge::web::schedule::Window {
+        start_min: pace_forge::web::schedule::parse_hms_minutes(a)?,
+        end_min: pace_forge::web::schedule::parse_hms_minutes(b)?,
+    })
+}
+
+/// 取 `--name <值>` 参数，并区分「flag 没出现」(`Ok(None)`) 与「出现了却没值」
+/// (`Err(())`)；下一个参数是另一个 flag 时也视为缺值，避免把 `--replace` 当路径。
+fn strict_flag_value(args: &[String], name: &str) -> Result<Option<String>, ()> {
+    let Some(i) = args.iter().position(|a| a == name) else {
+        return Ok(None);
+    };
+    match args.get(i + 1) {
+        Some(v) if !v.starts_with('-') => Ok(Some(v.clone())),
+        _ => Err(()),
+    }
+}
+
+/// 读系统 crontab；没有 `crontab` 命令时给出可操作的提示。
+fn crontab_text() -> Result<String, String> {
+    let out = std::process::Command::new("crontab")
+        .arg("-l")
+        .output()
+        .map_err(|e| format!("执行 crontab -l 失败: {e}；可用 --file 指定已导出的 crontab"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "crontab -l 失败: {}；可用 --file 指定已导出的 crontab",
+            err.trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn now_ms() -> i64 {
