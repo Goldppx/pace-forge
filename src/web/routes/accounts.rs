@@ -20,6 +20,20 @@ use crate::web::state::{AccountSessionAction, Shared, lock_state, remote_logout}
 use serde_json::{Value, json};
 
 pub(crate) fn account_view(a: &crate::api::accounts::Account, current: bool) -> Value {
+    let now_ms = crate::crypto::envelope::now_ms();
+    let since = a.since_submit_sec(now_ms);
+    let cooldown_left = if a.last_submit_ms > 0 && since < 600 {
+        600 - since
+    } else {
+        0
+    };
+    let scope = if a.username.is_empty() {
+        a.id.as_str()
+    } else {
+        a.username.as_str()
+    };
+    let model = crate::api::client::account_model(scope);
+    let cpu_model = crate::api::client::resolve_cpu_model(model.as_deref());
     json!({
         "id": a.id,
         "username": a.username,
@@ -33,6 +47,9 @@ pub(crate) fn account_view(a: &crate::api::accounts::Account, current: bool) -> 
         "hasPassword": !a.password_enc.is_empty(),
         "lastLoginMs": a.last_login_ms,
         "lastSubmitMs": a.last_submit_ms,
+        "cooldownLeftSec": cooldown_left,
+        "model": model,
+        "cpuModel": cpu_model,
         "current": current,
     })
 }
@@ -65,7 +82,11 @@ pub(crate) fn handle_account_summary(
     let mut out = json!({ "id": id });
 
     match crate::api::records::list_records(&client, 1, 50, 1) {
-        Ok(v) => out["todayKm"] = json!(today_km(&v, now, tz)),
+        Ok(v) => {
+            let (km, count) = today_stats(&v, now, tz);
+            out["todayKm"] = json!(km);
+            out["todayCount"] = json!(count);
+        }
         Err(e) => out["todayError"] = json!(e.to_string()),
     }
 
@@ -75,13 +96,17 @@ pub(crate) fn handle_account_summary(
                 "sname": goal.sname,
                 "validDis": goal.valid_dis,
                 "targetDis": goal.target_dis,
+                "targetCount": goal.target_count,
+                "goalMethod": goal.goal_method,
                 "daysLeft": goal.days_left(now),
             });
-            // 汇总接口和「查学期」面板同源；sid 未知时退回目标接口的已完成量。
+            // 汇总接口和「查学期」面板同源；同时补齐有效次数与总次数（适配按次数达标的学校）。
             if goal.sid > 0
                 && let Ok(sm) = crate::api::semester::fetch_summary_for(&client, Some(goal.sid))
             {
                 semester["validDis"] = json!(sm.semester_valid_dis);
+                semester["validCount"] = json!(sm.semester_valid_count);
+                semester["totalCount"] = json!(sm.semester_count);
             }
             out["semester"] = semester;
         }
@@ -91,10 +116,11 @@ pub(crate) fn handle_account_summary(
     json_ok(request, out)
 }
 
-/// 今日里程（公里）。`startTime` 服务端有秒和毫秒两种口径。
-fn today_km(v: &Value, now_ms: i64, tz_offset_sec: i64) -> f64 {
+/// 今日里程（公里）与今日次数。`startTime` 服务端有秒和毫秒两种口径。
+fn today_stats(v: &Value, now_ms: i64, tz_offset_sec: i64) -> (f64, i64) {
     let today = crate::api::crosscheck::local_date(now_ms, tz_offset_sec);
     let mut meters = 0.0f64;
+    let mut count = 0i64;
     for row in crate::api::records::records_of(v) {
         let start = row
             .get("startTime")
@@ -112,13 +138,14 @@ fn today_km(v: &Value, now_ms: i64, tz_offset_sec: i64) -> f64 {
         if start_ms <= 0 || crate::api::crosscheck::local_date(start_ms, tz_offset_sec) != today {
             continue;
         }
+        count += 1;
         meters += row
             .get("totalDistance")
             .or_else(|| row.get("totalDis"))
             .and_then(serde_json::Value::as_f64)
             .unwrap_or(0.0);
     }
-    (meters / 1000.0 * 100.0).round() / 100.0
+    ((meters / 1000.0 * 100.0).round() / 100.0, count)
 }
 
 pub(crate) fn handle_accounts(request: tiny_http::Request, state: Shared) -> Result<(), Error> {
@@ -579,7 +606,7 @@ pub(crate) fn handle_batch(
 
 #[cfg(test)]
 mod summary_tests {
-    use super::today_km;
+    use super::today_stats;
     use crate::api::start_time::days_from_civil;
     use serde_json::json;
 
@@ -589,7 +616,7 @@ mod summary_tests {
     }
 
     #[test]
-    fn today_km_counts_seconds_and_millis() {
+    fn today_stats_counts_seconds_and_millis() {
         let tz = 8 * 3600;
         let now = local_ms(2026, 12, 9, 12);
         let list = json!({"records": [
@@ -597,15 +624,15 @@ mod summary_tests {
             {"startTime": local_ms(2026, 12, 9, 8), "totalDis": 3000},
             {"startTime": local_ms(2026, 12, 8, 20) / 1000, "totalDistance": 9000},
         ]});
-        assert_eq!(today_km(&list, now, tz), 5.0);
+        assert_eq!(today_stats(&list, now, tz), (5.0, 2));
     }
 
     #[test]
-    fn today_km_reads_string_timestamps() {
+    fn today_stats_reads_string_timestamps() {
         let tz = 8 * 3600;
         let now = local_ms(2026, 12, 9, 23);
         let start = (local_ms(2026, 12, 9, 0) / 1000).to_string();
         let list = json!({"records": [{"start_time": start, "totalDistance": 1200}]});
-        assert_eq!(today_km(&list, now, tz), 1.2);
+        assert_eq!(today_stats(&list, now, tz), (1.2, 1));
     }
 }
