@@ -251,9 +251,13 @@ export function SchedulePage() {
 
       <Card className="p-3">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-0 flex-1 text-xs text-[var(--muted)]">
+          <label
+            htmlFor="f-schedulepage-254"
+            className="min-w-0 flex-1 text-xs text-[var(--muted)]"
+          >
             添加账号到计划
             <select
+              id="f-schedulepage-254"
               value={addUid}
               onChange={(e) => setAddUid(e.target.value)}
               className="mt-1 h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-sm text-[var(--ink)]"
@@ -285,9 +289,10 @@ export function SchedulePage() {
 
       <Card className="p-3">
         <div className="flex flex-wrap items-end gap-3">
-          <label className="text-xs text-[var(--muted)]">
+          <label htmlFor="f-schedulepage-288" className="text-xs text-[var(--muted)]">
             相邻间隔（分钟）
             <input
+              id="f-schedulepage-288"
               type="number"
               min={1}
               value={gapMin}
@@ -298,9 +303,10 @@ export function SchedulePage() {
               className="mt-1 h-8 w-24 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-sm text-[var(--ink)]"
             />
           </label>
-          <label className="text-xs text-[var(--muted)]">
+          <label htmlFor="f-schedulepage-301" className="text-xs text-[var(--muted)]">
             宽限（分钟）
             <input
+              id="f-schedulepage-301"
               type="number"
               min={0}
               value={graceMin}
@@ -311,9 +317,10 @@ export function SchedulePage() {
               className="mt-1 h-8 w-24 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-sm text-[var(--ink)]"
             />
           </label>
-          <label className="text-xs text-[var(--muted)]">
+          <label htmlFor="f-schedulepage-314" className="text-xs text-[var(--muted)]">
             分散起点
             <input
+              id="f-schedulepage-314"
               value={spreadStart}
               onChange={(e) => setSpreadStart(e.target.value)}
               placeholder="06:30"
@@ -323,8 +330,12 @@ export function SchedulePage() {
           <Button variant="outline" size="sm" onClick={spread} disabled={busy}>
             <Wand2 className="size-3.5" /> 一键分散
           </Button>
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink)]">
+          <label
+            htmlFor="f-schedulepage-326"
+            className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink)]"
+          >
             <input
+              id="f-schedulepage-326"
               type="checkbox"
               checked={dryRun}
               onChange={(e) => {
@@ -370,8 +381,12 @@ export function SchedulePage() {
                         {STATUS_TEXT[p.today.status] ?? p.today.status}
                       </Badge>
                     ) : null}
-                    <label className="flex items-center gap-1 text-[11px] text-[var(--muted)]">
+                    <label
+                      htmlFor="f-schedulepage-373"
+                      className="flex items-center gap-1 text-[11px] text-[var(--muted)]"
+                    >
                       <input
+                        id="f-schedulepage-373"
                         type="checkbox"
                         checked={p.enabled}
                         onChange={(e) => patch(p.uid, { enabled: e.target.checked })}
@@ -384,17 +399,19 @@ export function SchedulePage() {
                 </div>
 
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  <label className="text-[11px] text-[var(--muted)]">
+                  <label htmlFor="f-schedulepage-387" className="text-[11px] text-[var(--muted)]">
                     槽位
                     <input
+                      id="f-schedulepage-387"
                       value={p.slot}
                       onChange={(e) => patch(p.uid, { slot: e.target.value })}
                       className="mt-1 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono-num text-[var(--ink)]"
                     />
                   </label>
-                  <label className="text-[11px] text-[var(--muted)]">
+                  <label htmlFor="f-schedulepage-395" className="text-[11px] text-[var(--muted)]">
                     星期
                     <input
+                      id="f-schedulepage-395"
                       value={p.daysOfWeek}
                       onChange={(e) => patch(p.uid, { daysOfWeek: e.target.value })}
                       className="mt-1 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono-num text-[var(--ink)]"

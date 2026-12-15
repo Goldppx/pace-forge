@@ -530,8 +530,14 @@ export function AccountsPage() {
             </div>
           )}
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--muted)]">手机号</label>
+            <label
+              htmlFor="f-accountspage-533"
+              className="mb-1 block text-xs font-medium text-[var(--muted)]"
+            >
+              手机号
+            </label>
             <input
+              id="f-accountspage-533"
               type="tel"
               value={newUser}
               onChange={(e) => setNewUser(e.target.value)}
@@ -541,8 +547,14 @@ export function AccountsPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--muted)]">密码</label>
+            <label
+              htmlFor="f-accountspage-544"
+              className="mb-1 block text-xs font-medium text-[var(--muted)]"
+            >
+              密码
+            </label>
             <input
+              id="f-accountspage-544"
               type="password"
               value={newPass}
               onChange={(e) => setNewPass(e.target.value)}
@@ -598,8 +610,14 @@ export function AccountsPage() {
         <form onSubmit={(e) => void handleBatchSubmit(e)} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs text-[var(--muted)]">距离 (km)</label>
+              <label
+                htmlFor="f-accountspage-601"
+                className="mb-1 block text-xs text-[var(--muted)]"
+              >
+                距离 (km)
+              </label>
               <input
+                id="f-accountspage-601"
                 type="number"
                 step="0.1"
                 min="0.5"
@@ -610,8 +628,14 @@ export function AccountsPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[var(--muted)]">时长 (分钟)</label>
+              <label
+                htmlFor="f-accountspage-613"
+                className="mb-1 block text-xs text-[var(--muted)]"
+              >
+                时长 (分钟)
+              </label>
               <input
+                id="f-accountspage-613"
                 type="number"
                 step="0.5"
                 min="3"
@@ -623,8 +647,11 @@ export function AccountsPage() {
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-xs text-[var(--muted)]">跑法</label>
+            <label htmlFor="f-accountspage-626" className="mb-1 block text-xs text-[var(--muted)]">
+              跑法
+            </label>
             <select
+              id="f-accountspage-626"
               value={batchSport}
               onChange={(e) => setBatchSport(e.target.value)}
               className="h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--subtle)]/50 px-3 text-sm"
@@ -635,10 +662,14 @@ export function AccountsPage() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs text-[var(--muted)]">
+              <label
+                htmlFor="f-accountspage-638"
+                className="mb-1 block text-xs text-[var(--muted)]"
+              >
                 锚点纬度（可选 GCJ-02）
               </label>
               <input
+                id="f-accountspage-638"
                 type="number"
                 step="0.000001"
                 placeholder="留空=自动取围栏"
@@ -648,10 +679,14 @@ export function AccountsPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[var(--muted)]">
+              <label
+                htmlFor="f-accountspage-651"
+                className="mb-1 block text-xs text-[var(--muted)]"
+              >
                 锚点经度（可选 GCJ-02）
               </label>
               <input
+                id="f-accountspage-651"
                 type="number"
                 step="0.000001"
                 placeholder="留空=自动取围栏"

@@ -306,9 +306,10 @@ export function SettingsPage() {
       setImpPass('');
       await queryClient.invalidateQueries();
       toast.push(
-        `恢复成功：${res.importedAccounts} 个账号、${res.restoredDeviceIds} 个 device_id、${res.restoredPresets} 条预设`,
+        `恢复成功：${res.importedAccounts} 个账号、${res.restoredDeviceIds} 个 device_id、${res.restoredPresets} 条预设、${res.restoredBlockers} 块禁区`,
         'success',
       );
+      if (res.snapshot) toast.push(`导入前快照：${res.snapshot}`, 'info');
     } catch (err) {
       toast.push(err instanceof Error ? err.message : '导入失败', 'error');
     } finally {
@@ -844,12 +845,16 @@ export function SettingsPage() {
 
             <div className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                <label
+                  htmlFor="f-settingspage-848"
+                  className="mb-1 block text-xs font-medium text-[var(--muted)]"
+                >
                   设置导出加密口令（至少 6 位）
                 </label>
                 <div className="relative">
                   <Lock className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-[var(--muted)]" />
                   <input
+                    id="f-settingspage-848"
                     type="password"
                     value={expPass}
                     onChange={(e) => setExpPass(e.target.value)}
@@ -859,10 +864,14 @@ export function SettingsPage() {
                 </div>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                <label
+                  htmlFor="f-settingspage-863"
+                  className="mb-1 block text-xs font-medium text-[var(--muted)]"
+                >
                   确认加密口令
                 </label>
                 <input
+                  id="f-settingspage-863"
                   type="password"
                   value={expPass2}
                   onChange={(e) => setExpPass2(e.target.value)}
@@ -911,10 +920,14 @@ export function SettingsPage() {
 
             <div className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                <label
+                  htmlFor="f-settingspage-915"
+                  className="mb-1 block text-xs font-medium text-[var(--muted)]"
+                >
                   选择 .pfbackup 文件
                 </label>
                 <input
+                  id="f-settingspage-915"
                   type="file"
                   accept=".pfbackup,.txt"
                   onChange={handleFilePick}
@@ -928,10 +941,14 @@ export function SettingsPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                <label
+                  htmlFor="f-settingspage-932"
+                  className="mb-1 block text-xs font-medium text-[var(--muted)]"
+                >
                   或直接粘贴迁移包文本（PFBACKUP1:...）
                 </label>
                 <textarea
+                  id="f-settingspage-932"
                   rows={3}
                   value={impContent}
                   onChange={(e) => setImpContent(e.target.value)}
@@ -941,10 +958,14 @@ export function SettingsPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                <label
+                  htmlFor="f-settingspage-945"
+                  className="mb-1 block text-xs font-medium text-[var(--muted)]"
+                >
                   解密口令
                 </label>
                 <input
+                  id="f-settingspage-945"
                   type="password"
                   value={impPass}
                   onChange={(e) => setImpPass(e.target.value)}
@@ -953,13 +974,17 @@ export function SettingsPage() {
                 />
               </div>
 
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+              <label
+                htmlFor="f-settingspage-957"
+                className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]"
+              >
                 <input
+                  id="f-settingspage-957"
                   type="checkbox"
                   checked={impOverwrite}
                   onChange={(e) => setImpOverwrite(e.target.checked)}
                 />
-                覆盖模式（勾选会清空本机原有账号和预设；默认安全合并）
+                覆盖模式（勾选会清空本机原有账号、预设和手绘禁区；默认安全合并。两种模式都会先自动快照，可回滚）
               </label>
 
               <Button

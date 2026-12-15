@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "description": "Console frontend build (React 19 + Tailwind v4 + vite). Sources live in src/; built assets are committed under dist/ and embedded into the Rust binary. UI taken from Lvaxy-dup's fork.",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

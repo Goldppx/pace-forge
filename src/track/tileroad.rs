@@ -1626,6 +1626,24 @@ pub fn walk_graph(
     if path.len() < 3 {
         return Err(ErrorKind::fence("图上游走失败，没走出路径".into()));
     }
+    // 有打卡点没走到就说清楚，别返回一条「看着成功」的轨迹。
+    //
+    // 以前收尾只判 `path.len() < 3`，`pending` 非空照样 Ok：路网在这块断连
+    // 时（或目标里程太短、装不下所有点位），提交上去必然 CP_MISS，用户看到
+    // 的是「提交失败」而日志一句提示都没有。现在直接报错，让上层改走围栏
+    // 路线或调大里程。
+    if !pending.is_empty() {
+        let mut list: Vec<String> = pending
+            .iter()
+            .map(|m| format!("({:.6},{:.6})", m.0, m.1))
+            .collect();
+        list.truncate(4);
+        return Err(ErrorKind::fence(format!(
+            "道路图上走了 {total:.0}m 还有 {} 个打卡点没走到：{}；目标里程太短或这一片路网不连通",
+            pending.len(),
+            list.join(" ")
+        )));
+    }
     Ok(path.into_iter().map(|i| g.nodes[i]).collect())
 }
 

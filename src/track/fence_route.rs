@@ -1266,6 +1266,7 @@ pub fn pin_checkpoints(path: &[(f64, f64)], must: &[(f64, f64)]) -> Vec<(f64, f6
 pub fn pin_checkpoints_in_order(
     path: &[(f64, f64)],
     must: &[(f64, f64)],
+    snap_m: Option<f64>,
 ) -> (Vec<(f64, f64)>, Vec<f64>) {
     if path.len() < 2 || must.is_empty() {
         return (path.to_vec(), Vec::new());
@@ -1294,7 +1295,13 @@ pub fn pin_checkpoints_in_order(
                 bi = i;
             }
         }
-        if bd > 1e-3 {
+        // 只有「点离路线足够近」才拽：`snap_m` 是调用方给的吸附上限
+        // （实测口径 15m，容差到 30m 才报警）。超过上限还硬拽，等于在
+        // 200m 外拉一条长直线把点位「钉」进去——地图上一眼假，服务端的
+        // 「相邻点跳变」也拦。钉不上就保留原样，距离由 `dists` 交调用方
+        // 如实报出来。
+        let within_snap = snap_m.is_none_or(|limit| bd <= limit);
+        if bd > 1e-3 && within_snap {
             crate::track::geo::nudge_to(&mut out, bi, m, 2);
         }
         // 下一段从刚钉进去的点开始找：这样后面的点只可能钉得更晚
@@ -1348,9 +1355,11 @@ pub fn resample_with_checkpoints(
     // 打卡点最后钉一次：前面的倒圆和摆动会把它们推走，
     // 光靠 snap 只要超过 snap_m 就吸附不上。
     if !must.is_empty() {
-        out = pin_checkpoints(&out, must);
+        // 无序版本不报距离；吸附上限靠标记点的「点是否真在路上」保证，
+        // 这里只在明显过远时不动（由有序版本负责上报）。
+        let (pinned, _) = pin_checkpoints_in_order(&out, must, Some(snap_m));
+        out = pinned;
     }
-    let _ = snap_m;
     out
 }
 
@@ -1365,11 +1374,10 @@ pub fn resample_with_checkpoints_in_order(
     snap_m: f64,
 ) -> (Vec<(f64, f64)>, Vec<f64>) {
     let out = resample_plain(path, step_m);
-    let _ = snap_m;
     if must.is_empty() {
         return (out, Vec::new());
     }
-    pin_checkpoints_in_order(&out, must)
+    pin_checkpoints_in_order(&out, must, Some(snap_m))
 }
 
 /// 只做等距重采样，不钉打卡点。
@@ -1524,7 +1532,7 @@ mod tests {
         );
 
         // 有序：后面的点只可能钉得更晚
-        let (ordered_path, dists) = pin_checkpoints_in_order(&path, &must);
+        let (ordered_path, dists) = pin_checkpoints_in_order(&path, &must, None);
         let ordered: Vec<i64> = must.iter().map(|p| first_pass(&ordered_path, *p)).collect();
         assert!(
             ordered.windows(2).all(|w| w[0] < w[1]),

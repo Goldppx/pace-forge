@@ -294,6 +294,9 @@ export function RunStudioPage() {
   const [runResult, setRunResult] = useState<RunResponse | null>(null);
   // 生成/提交完要把结果滚进视野：手机上结果卡片在页面最底下，不滚根本看不见。
   const planResultRef = useRef<HTMLDivElement | null>(null);
+  // 给地图一个稳定引用：`planResult?.coords ?? []` 每次渲染都是新数组，
+  // 会让 LeafletMap 每帧重绘整组图层。
+  const previewCoords = useMemo(() => planResult?.coords ?? [], [planResult]);
   const runResultRef = useRef<HTMLDivElement | null>(null);
   const skipFirstPlanScroll = useRef(Boolean(initialDraft.planResult));
   const [confirmState, setConfirmState] = useState<{
@@ -1239,8 +1242,14 @@ export function RunStudioPage() {
           {/* Sport Type & Route Mode */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--muted)]">跑法</label>
+              <label
+                htmlFor="f-runstudiopage-1245"
+                className="mb-1 block text-xs font-medium text-[var(--muted)]"
+              >
+                跑法
+              </label>
               <select
+                id="f-runstudiopage-1245"
                 value={sportType}
                 onChange={(e) => setSportType(e.target.value as '1' | '4')}
                 className="h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--subtle)]/50 px-2.5 text-sm text-[var(--ink)]"
@@ -1250,8 +1259,14 @@ export function RunStudioPage() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--muted)]">路线模式</label>
+              <label
+                htmlFor="f-runstudiopage-1256"
+                className="mb-1 block text-xs font-medium text-[var(--muted)]"
+              >
+                路线模式
+              </label>
               <select
+                id="f-runstudiopage-1256"
                 value={routeMode}
                 onChange={(e) => {
                   const v = e.target.value as 'free' | 'stadium' | 'stadium_spatial' | 'draw';
@@ -1293,10 +1308,14 @@ export function RunStudioPage() {
           {/* Distance, Duration / Lane */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+              <label
+                htmlFor="f-runstudiopage-1299"
+                className="mb-1 block text-xs font-medium text-[var(--muted)]"
+              >
                 基准距离 (km)
               </label>
               <input
+                id="f-runstudiopage-1299"
                 type="number"
                 step="0.1"
                 min="0.5"
@@ -1308,10 +1327,14 @@ export function RunStudioPage() {
             </div>
             {routeMode === 'stadium' ? (
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                <label
+                  htmlFor="f-runstudiopage-1314"
+                  className="mb-1 block text-xs font-medium text-[var(--muted)]"
+                >
                   跑道道次
                 </label>
                 <select
+                  id="f-runstudiopage-1314"
                   value={lane}
                   onChange={(e) => setLane(e.target.value)}
                   className="h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--subtle)]/50 px-2.5 text-sm"
@@ -1325,10 +1348,14 @@ export function RunStudioPage() {
               </div>
             ) : (
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                <label
+                  htmlFor="f-runstudiopage-1331"
+                  className="mb-1 block text-xs font-medium text-[var(--muted)]"
+                >
                   时长 (分钟) {autoDur && <span className="text-[var(--brand-text)]">· 自动</span>}
                 </label>
                 <input
+                  id="f-runstudiopage-1331"
                   type="number"
                   step="0.5"
                   min="3"
@@ -1349,8 +1376,12 @@ export function RunStudioPage() {
                 <Gauge className="size-3.5 text-[var(--brand)]" />
                 配速区间 (分/km)
               </span>
-              <label className="flex cursor-pointer items-center gap-1.5 text-[var(--muted)]">
+              <label
+                htmlFor="f-runstudiopage-1355"
+                className="flex cursor-pointer items-center gap-1.5 text-[var(--muted)]"
+              >
                 <input
+                  id="f-runstudiopage-1355"
                   type="checkbox"
                   checked={autoDur}
                   onChange={(e) => setAutoDur(e.target.checked)}
@@ -1522,8 +1553,12 @@ export function RunStudioPage() {
               </div>
             )}
 
-            <label className="flex cursor-pointer items-center gap-2 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--muted)]">
+            <label
+              htmlFor="f-runstudiopage-1528"
+              className="flex cursor-pointer items-center gap-2 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--muted)]"
+            >
               <input
+                id="f-runstudiopage-1528"
                 type="checkbox"
                 checked={naturalJitter}
                 onChange={(e) => setNaturalJitter(e.target.checked)}
@@ -1536,8 +1571,14 @@ export function RunStudioPage() {
           {/* Altitude & Steps */}
           <div className="grid grid-cols-3 gap-2.5">
             <div>
-              <label className="mb-1 block text-[11px] text-[var(--muted)]">最低海拔 (m)</label>
+              <label
+                htmlFor="f-runstudiopage-1542"
+                className="mb-1 block text-[11px] text-[var(--muted)]"
+              >
+                最低海拔 (m)
+              </label>
               <input
+                id="f-runstudiopage-1542"
                 type="number"
                 placeholder="如 40"
                 value={altMin}
@@ -1546,8 +1587,14 @@ export function RunStudioPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[var(--muted)]">最高海拔 (m)</label>
+              <label
+                htmlFor="f-runstudiopage-1552"
+                className="mb-1 block text-[11px] text-[var(--muted)]"
+              >
+                最高海拔 (m)
+              </label>
               <input
+                id="f-runstudiopage-1552"
                 type="number"
                 placeholder="如 60"
                 value={altMax}
@@ -1556,8 +1603,14 @@ export function RunStudioPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-[var(--muted)]">目标步数</label>
+              <label
+                htmlFor="f-runstudiopage-1562"
+                className="mb-1 block text-[11px] text-[var(--muted)]"
+              >
+                目标步数
+              </label>
               <input
+                id="f-runstudiopage-1562"
                 type="number"
                 placeholder="自动推算"
                 value={steps}
@@ -1571,10 +1624,14 @@ export function RunStudioPage() {
           <div className="space-y-2 border-t border-[var(--border)] pt-3">
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                <label
+                  htmlFor="f-runstudiopage-1577"
+                  className="mb-1 block text-xs font-medium text-[var(--muted)]"
+                >
                   起跑时刻
                 </label>
                 <select
+                  id="f-runstudiopage-1577"
                   value={whenMode}
                   onChange={(e) => setWhenMode(e.target.value as 'now' | 'at' | 'ago' | 'rand')}
                   className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--subtle)]/50 px-2 text-xs"
@@ -1587,8 +1644,14 @@ export function RunStudioPage() {
               </div>
               {whenMode === 'at' && (
                 <div>
-                  <label className="mb-1 block text-xs text-[var(--muted)]">时刻</label>
+                  <label
+                    htmlFor="f-runstudiopage-1593"
+                    className="mb-1 block text-xs text-[var(--muted)]"
+                  >
+                    时刻
+                  </label>
                   <input
+                    id="f-runstudiopage-1593"
                     type="time"
                     value={atTime}
                     onChange={(e) => setAtTime(e.target.value)}
@@ -1598,8 +1661,14 @@ export function RunStudioPage() {
               )}
               {whenMode === 'ago' && (
                 <div>
-                  <label className="mb-1 block text-xs text-[var(--muted)]">分钟前</label>
+                  <label
+                    htmlFor="f-runstudiopage-1604"
+                    className="mb-1 block text-xs text-[var(--muted)]"
+                  >
+                    分钟前
+                  </label>
                   <input
+                    id="f-runstudiopage-1604"
                     type="number"
                     min="1"
                     max="4320"
@@ -1611,8 +1680,14 @@ export function RunStudioPage() {
               )}
               {(whenMode === 'at' || whenMode === 'rand') && (
                 <div>
-                  <label className="mb-1 block text-xs text-[var(--muted)]">几天前 (0=今天)</label>
+                  <label
+                    htmlFor="f-runstudiopage-1617"
+                    className="mb-1 block text-xs text-[var(--muted)]"
+                  >
+                    几天前 (0=今天)
+                  </label>
                   <input
+                    id="f-runstudiopage-1617"
                     type="number"
                     min="0"
                     max="3"
@@ -1657,8 +1732,14 @@ export function RunStudioPage() {
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-1 block text-[11px] text-[var(--muted)]">起点纬度 (lat)</label>
+                <label
+                  htmlFor="f-runstudiopage-1663"
+                  className="mb-1 block text-[11px] text-[var(--muted)]"
+                >
+                  起点纬度 (lat)
+                </label>
                 <input
+                  id="f-runstudiopage-1663"
                   type="text"
                   inputMode="decimal"
                   placeholder="留空 = 用配置锚点（支持粘贴 经,纬）"
@@ -1671,8 +1752,14 @@ export function RunStudioPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-[var(--muted)]">起点经度 (lng)</label>
+                <label
+                  htmlFor="f-runstudiopage-1677"
+                  className="mb-1 block text-[11px] text-[var(--muted)]"
+                >
+                  起点经度 (lng)
+                </label>
                 <input
+                  id="f-runstudiopage-1677"
                   type="text"
                   inputMode="decimal"
                   placeholder="留空 = 用配置锚点"
@@ -1725,10 +1812,14 @@ export function RunStudioPage() {
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-1 block text-[11px] text-[var(--muted)]">
+                <label
+                  htmlFor="f-runstudiopage-1731"
+                  className="mb-1 block text-[11px] text-[var(--muted)]"
+                >
                   终点纬度（高德 GCJ-02，可选）
                 </label>
                 <input
+                  id="f-runstudiopage-1731"
                   type="number"
                   step="0.000001"
                   placeholder="留空=闭环回起点"
@@ -1738,10 +1829,14 @@ export function RunStudioPage() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-[var(--muted)]">
+                <label
+                  htmlFor="f-runstudiopage-1744"
+                  className="mb-1 block text-[11px] text-[var(--muted)]"
+                >
                   终点经度（高德 GCJ-02，可选）
                 </label>
                 <input
+                  id="f-runstudiopage-1744"
                   type="number"
                   step="0.000001"
                   placeholder="留空=闭环回起点"
@@ -1771,8 +1866,12 @@ export function RunStudioPage() {
               </div>
             )}
 
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+            <label
+              htmlFor="f-runstudiopage-1777"
+              className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]"
+            >
               <input
+                id="f-runstudiopage-1777"
                 type="checkbox"
                 checked={noRoads}
                 onChange={(e) => setNoRoads(e.target.checked)}
@@ -1826,8 +1925,12 @@ export function RunStudioPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--muted)]">
+              <label
+                htmlFor="f-runstudiopage-1832"
+                className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--muted)]"
+              >
                 <input
+                  id="f-runstudiopage-1832"
                   type="checkbox"
                   checked={showPreviewTrack}
                   onChange={(e) => setShowPreviewTrack(e.target.checked)}
@@ -1932,7 +2035,7 @@ export function RunStudioPage() {
             heightClass="h-[320px] min-h-[260px] sm:h-[420px] lg:h-[500px] lg:flex-1"
             fence={fence}
             checkpoints={checkpoints}
-            track={planResult?.coords ?? []}
+            track={previewCoords}
             showTrack={showPreviewTrack}
             startAnchor={startAnchor}
             endAnchor={endAnchor}
@@ -2279,8 +2382,14 @@ export function RunStudioPage() {
       >
         <div className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--muted)]">预设名称</label>
+            <label
+              htmlFor="f-runstudiopage-2285"
+              className="mb-1 block text-xs font-medium text-[var(--muted)]"
+            >
+              预设名称
+            </label>
             <input
+              id="f-runstudiopage-2285"
               value={presetName}
               onChange={(e) => setPresetName(e.target.value)}
               placeholder="如：东区操场 2km / 南门环线"

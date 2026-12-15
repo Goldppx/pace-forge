@@ -478,6 +478,8 @@ export interface BackupImportResponse {
   restoredModels: number;
   restoredBlockers: number;
   restoredPresets: number;
+  /** 导入前快照目录，失败可据它回滚。 */
+  snapshot?: string | null;
 }
 
 export interface GatesResponse {

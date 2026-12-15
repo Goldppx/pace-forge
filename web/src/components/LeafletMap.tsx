@@ -46,6 +46,14 @@ export function LeafletMap({
   const mapRef = useRef<Leaflet.Map | null>(null);
   const layerGroupRef = useRef<Leaflet.LayerGroup | null>(null);
   const playbackRef = useRef<Leaflet.CircleMarker | null>(null);
+  // 手绘轨迹单独一层：5000 个点时每个新点都 clearLayers() 重建整组，
+  // 逐点卡顿、视角被反复拉回。这里只 setLatLngs 更新这一条线。
+  const drawnRef = useRef<{
+    line: Leaflet.Polyline | null;
+    head: Leaflet.CircleMarker | null;
+  }>({ line: null, head: null });
+  // 上次 fit 的「形状指纹」：形状没变就不重新 fit，避免输入时视角被拽走。
+  const fitKeyRef = useRef<string>('');
   const clickHandlerRef = useRef(onMapClick);
   const modeRef = useRef(interactionMode);
 
@@ -94,6 +102,8 @@ export function LeafletMap({
       mapRef.current = null;
       layerGroupRef.current = null;
       playbackRef.current = null;
+      drawnRef.current = { line: null, head: null };
+      fitKeyRef.current = '';
     };
   }, []);
 
@@ -207,25 +217,6 @@ export function LeafletMap({
       fitTargets.push(...track);
     }
 
-    // 手绘轨迹
-    if (drawnPoints.length >= 2) {
-      L.polyline(drawnPoints, {
-        color: '#f59e0b',
-        weight: 3.5,
-        opacity: 0.95,
-      }).addTo(group);
-    }
-    if (drawnPoints.length >= 1) {
-      L.circleMarker(drawnPoints[0], {
-        radius: 5,
-        color: '#f59e0b',
-        fillColor: '#f59e0b',
-        fillOpacity: 1,
-      })
-        .bindTooltip('手绘起点')
-        .addTo(group);
-    }
-
     // 起点 / 终点锚点
     if (startAnchor) {
       L.marker(startAnchor, {
@@ -252,15 +243,26 @@ export function LeafletMap({
       fitTargets.push(endAnchor);
     }
 
-    if (fitTargets.length >= 2 && interactionMode === 'none') {
-      const bounds = L.latLngBounds(fitTargets);
-      if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [24, 24], maxZoom: 17 });
+    const fitKey = [
+      fence?.name ?? '',
+      track.length > 0 ? 'track' : '',
+      String(checkpoints.length),
+      startAnchor ? 's' : '',
+      endAnchor ? 'e' : '',
+      String(blockers.length),
+    ].join('|');
+    if (interactionMode === 'none' && fitKey !== fitKeyRef.current) {
+      fitKeyRef.current = fitKey;
+      if (fitTargets.length >= 2) {
+        const bounds = L.latLngBounds(fitTargets);
+        if (bounds.isValid()) {
+          map.fitBounds(bounds, { padding: [24, 24], maxZoom: 17 });
+        }
+      } else if (fitTargets.length === 1) {
+        map.setView(fitTargets[0], 16);
+      } else {
+        map.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
       }
-    } else if (fitTargets.length === 1 && interactionMode === 'none') {
-      map.setView(fitTargets[0], 16);
-    } else if (fitTargets.length === 0 && interactionMode === 'none') {
-      map.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
     }
 
     window.setTimeout(() => map.invalidateSize(), 60);
@@ -271,11 +273,46 @@ export function LeafletMap({
     showTrack,
     startAnchor,
     endAnchor,
-    drawnPoints,
     blockers,
     activeBlocker,
     interactionMode,
   ]);
+
+  // 手绘轨迹：增量更新，不参与上面的整组重绘。
+  useEffect(() => {
+    const L = window.L;
+    const map = mapRef.current;
+    if (!L || !map) return;
+    const ref = drawnRef.current;
+    if (drawnPoints.length === 0) {
+      ref.line?.remove();
+      ref.head?.remove();
+      ref.line = null;
+      ref.head = null;
+      return;
+    }
+    if (!ref.line) {
+      ref.line = L.polyline(drawnPoints, {
+        color: '#f59e0b',
+        weight: 3.5,
+        opacity: 0.95,
+      }).addTo(map);
+    } else {
+      ref.line.setLatLngs(drawnPoints);
+    }
+    if (!ref.head) {
+      ref.head = L.circleMarker(drawnPoints[0], {
+        radius: 5,
+        color: '#f59e0b',
+        fillColor: '#f59e0b',
+        fillOpacity: 1,
+      })
+        .bindTooltip('手绘起点')
+        .addTo(map);
+    } else {
+      ref.head.setLatLng(drawnPoints[0]);
+    }
+  }, [drawnPoints]);
 
   // 轨迹回放游标（独立更新，避免触发全图重绘）
   useEffect(() => {

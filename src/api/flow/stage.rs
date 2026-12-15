@@ -831,3 +831,27 @@ pub(super) struct TrackStage {
     /// 请求了操场但回退到路线规划。
     pub(super) stadium_fallback: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{rerun_start_ms, start_for_immediate_run};
+
+    /// 「现在跑」：结束时刻必须早于服务器现在，且留够余量。
+    #[test]
+    fn immediate_run_stops_before_now() {
+        let now = 1_700_000_000_000;
+        let start = start_for_immediate_run(now, 1440, 6_000);
+        let stop = start + 1440 * 1000;
+        assert_eq!(stop, now - 6_000);
+        assert!(stop <= now - 6_000);
+    }
+
+    /// 补跑：`skew = 服务器 - 本机`，本机慢就把时刻往后搬。
+    #[test]
+    fn rerun_shifts_to_server_axis() {
+        let local = 1_700_000_000_000;
+        assert_eq!(rerun_start_ms(local, Some(10_000)), local + 10_000);
+        assert_eq!(rerun_start_ms(local, Some(-10_000)), local - 10_000);
+        assert_eq!(rerun_start_ms(local, None), local);
+    }
+}

@@ -51,9 +51,13 @@ jobs:
           echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
           echo "NDK: $NDK"
 
+      # 版本跟着 rust-toolchain.toml 走（以前写死 1.99.1，升版本时 Android
+      # 这条会悄悄跑在旧编译器上）。见 ci.yml 的同名步骤。
+      - name: Read pinned toolchain
+        run: echo "RUST_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.99.1
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: aarch64-linux-android, x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2

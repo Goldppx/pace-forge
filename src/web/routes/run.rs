@@ -598,7 +598,7 @@ impl RunFailure {
             RunFailure::BadRequest(msg) => json_err(request, &msg),
             RunFailure::Typed(e) => json_err_kind(request, &e),
             RunFailure::Submit { error, logs } => {
-                json_err(request, &format!("{error}\n---\n{}", logs.join("\n")))
+                crate::web::http::json_err_kind_with_logs(request, &error, &logs)
             }
         }
     }

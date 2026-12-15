@@ -151,6 +151,27 @@ pub(super) fn json_err_kind(
     respond_json(request, e.http_status(), body)
 }
 
+/// 类型化错误 + 附带的流程日志：状态码、`kind`、`vendor_code` 与
+/// [`json_err_kind`] 一致，`error` 字段在原文后接 `---` 与逐行日志。
+///
+/// 提交失败以前走 `json_err`，把 `kind` 和厂商码一起丢了：前端只能显示
+/// 一段长文本，没法按「限频 / 未登录 / 围栏不符 / 厂商驳回」给不同的下一步。
+pub(super) fn json_err_kind_with_logs(
+    request: tiny_http::Request,
+    e: &crate::error::Error,
+    logs: &[String],
+) -> Result<(), Error> {
+    let mut body = serde_json::json!({
+        "ok": false,
+        "error": format!("{e}\n---\n{}", logs.join("\n")),
+        "kind": e.kind_name(),
+    });
+    if let crate::error::ErrorKind::Protocol { code: Some(c), .. } = e {
+        body["vendor_code"] = serde_json::json!(c);
+    }
+    respond_json(request, e.http_status(), body)
+}
+
 pub(super) fn json_err_code(
     request: tiny_http::Request,
     code: u16,

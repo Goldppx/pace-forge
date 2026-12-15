@@ -190,13 +190,18 @@ impl Guard {
         let mut line = serde_json::to_string(&ev)
             .map_err(|e| ErrorKind::client(format!("台账序列化失败: {e}")))?;
         line.push('\n');
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|e| {
-                ErrorKind::client(format!("打开提交台账 {} 失败: {e}", self.path.display()))
-            })?;
+        // 台账里有 rrid 与时间窗，等于一份提交历史：新建文件时就把权限收到
+        // 0600（`OpenOptions` 的 `mode` 只在创建时生效，已存在的文件不动）。
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&self.path).map_err(|e| {
+            ErrorKind::client(format!("打开提交台账 {} 失败: {e}", self.path.display()))
+        })?;
         // 整行一次写出：O_APPEND 下单次 write 是原子的，多进程不会交错。
         f.write_all(line.as_bytes())
             .map_err(|e| ErrorKind::client(format!("写提交台账失败: {e}")))?;

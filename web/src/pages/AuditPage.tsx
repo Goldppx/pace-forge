@@ -104,6 +104,8 @@ export function AuditPage() {
   const {
     data: recordsRaw,
     isPending: recordsPending,
+    isError: recordsFailed,
+    error: recordsError,
     refetch: refetchRecords,
   } = useQuery({
     queryKey: ['records', currentAccountId, page, sportType],
@@ -641,6 +643,17 @@ export function AuditPage() {
 
               {recordsPending ? (
                 <Spinner label="加载记录中…" />
+              ) : recordsFailed ? (
+                // 拉取失败和「一条都没有」是两件事，混在一起会让人以为记录丢了。
+                <EmptyState
+                  title="记录加载失败"
+                  description={`${recordsError instanceof Error ? recordsError.message : '请求失败'}。这不代表没有记录，点右上角刷新重试，或先看「运行日志」里有没有提交成功的回执。`}
+                  action={
+                    <Button variant="ghost" size="sm" onClick={() => void refetchRecords()}>
+                      重试
+                    </Button>
+                  }
+                />
               ) : rows.length === 0 ? (
                 <EmptyState title="暂无跑步记录" description="该分类下还没有已提交的运动记录。" />
               ) : (
@@ -1187,8 +1200,8 @@ export function AuditPage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[var(--border)]">
-                          {auditReport.pairs.map((p, i) => (
-                            <tr key={i}>
+                          {auditReport.pairs.map((p) => (
+                            <tr key={`${p.aIndex}-${p.bIndex}`}>
                               <td className="font-mono-num py-2">
                                 #{p.aIndex} vs #{p.bIndex}
                               </td>

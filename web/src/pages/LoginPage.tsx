@@ -139,12 +139,16 @@ export function LoginPage() {
         {needConsoleToken ? (
           <form onSubmit={(e) => void handleUnlock(e)} className="mt-6 space-y-4">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--muted)]">
+              <label
+                htmlFor="f-loginpage-142"
+                className="mb-1.5 block text-xs font-medium text-[var(--muted)]"
+              >
                 控制台口令（PACE_FORGE_TOKEN）
               </label>
               <div className="relative">
                 <Lock className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--muted)]" />
                 <input
+                  id="f-loginpage-142"
                   type="password"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
@@ -213,8 +217,14 @@ export function LoginPage() {
         ) : (
           <form onSubmit={(e) => void handleManualLogin(e)} className="mt-6 space-y-4">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--muted)]">手机号</label>
+              <label
+                htmlFor="f-loginpage-216"
+                className="mb-1.5 block text-xs font-medium text-[var(--muted)]"
+              >
+                手机号
+              </label>
               <input
+                id="f-loginpage-216"
                 type="tel"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -224,8 +234,14 @@ export function LoginPage() {
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[var(--muted)]">密码</label>
+              <label
+                htmlFor="f-loginpage-227"
+                className="mb-1.5 block text-xs font-medium text-[var(--muted)]"
+              >
+                密码
+              </label>
               <input
+                id="f-loginpage-227"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
