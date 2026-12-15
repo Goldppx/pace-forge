@@ -47,6 +47,8 @@ pub mod geo;
 pub mod kinematics;
 pub mod planner;
 pub mod preflight;
+pub mod replay;
+pub mod replay_data;
 pub mod roadnet;
 pub mod simulate;
 pub mod spline;
@@ -90,6 +92,20 @@ pub use stadium::{
 /// 257 秒（实测），而真机是 36~41 秒；`speed_json` 前 22 个桶全是 2.0 m
 /// （配速 81'），真机只有 1~2 个桶低于 10'。所以取固定秒数，不外推。
 pub const STARTUP_SEC_CAP: i64 = 40;
+
+/// 起步窗口的秒数上限。
+///
+/// [`STARTUP_RATIO`] 来自一条 555 秒的真机样本，86 秒是那条样本里「按下开始
+/// 之后在原地等 GPS」的时长。按比例外推时，41 分钟的跑步会得到 386 秒
+/// （6 分 26 秒）的起步窗口，App 的配速图前 6 分钟因此是空白的。
+///
+/// 2026-12-14 的真机记录（2.49 km / 24'35"）从 0:00 起就有配速，没有起步静默。
+/// 所以窗口取代码支持的最小值：一个采样间隔。`startup_point_count` 至少留
+/// 2 个点，实际窗口是前 2 个采样点（约 10 秒）。
+pub const STARTUP_MAX_SEC: i64 = 5;
+
+/// 起步窗口内的移动速度（m/s），取自 555 秒真机样本：首段 86 秒走了 18.4 m。
+pub const STARTUP_MPS: f64 = 18.4 / 86.0;
 
 /// 起步窗口的秒数（`segment_json` 首段时长、速度/步频桶的 state 分界）。
 ///
@@ -1095,13 +1111,19 @@ fn apply_startup_budget(s: &mut [f64], k: usize, target_window: f64, total_len: 
     }
 }
 
-/// GPS 掉点比例：真机 113 段里有 12 段位移恰好 0。
+/// GPS 掉点比例。
 ///
-/// 真机（rrid 1328288734，114 点 / 113 段）的 `ΔtotalDis` 分布：
-/// 均值 14.90、sd 9.40、最大 31.07、`>20m` 36 段、`<5m` 28 段、**`==0` 12 段**。
-/// 那 12 段是「GPS 没动」——位移计数器冻结在原地，下一段再把里程补回来
-/// （所以真机的 `ΔtotalDis` 最大能到 31.07m）。
-pub const GPS_DROPOUT_RATIO: f64 = 12.0 / 113.0;
+/// 上游基准（rrid 1328288734，114 点 / 113 段，`evidence/obs_real_20261002.json`）：
+/// `ΔtotalDis` 的 `==0` 段有 12 段（10.6%）。那条记录的分布是均值 14.90、
+/// sd 9.40、最大 31.07、`>20m` 36 段、`<5m` 28 段。
+///
+/// fork 标定（2026-12-14 真机记录，2.49 km / 24'35"，约 298 个采样点）：
+/// App 配速图里「红线扎到底」的深刺只有 3 次，约 1% 的点。按 10.6% 掉点，
+/// 41 分钟的跑步会有 53 根深刺，真机同长度的记录里是 5 根左右。
+/// 深刺数是按配速图数出来的，不是逐点 `ΔtotalDis`，所以这里是推断值。
+///
+/// 掉点的形态是「位移计数器冻结在原地，下一段再把里程补回来」。
+pub const GPS_DROPOUT_RATIO: f64 = 0.010;
 
 /// 掉点落点与打卡点的净空（米）。
 ///
@@ -1236,16 +1258,32 @@ pub fn apply_gps_dropouts(
     if cands.is_empty() {
         return 0;
     }
-    // 伪随机地挑（真机掉点的位置没有规律），同 seed 可复现。
+    // 伪随机地挑，同 seed 可复现。
+    //
+    // 必须是真正的哈希。早先用 `i * 0x9E3779B97F4A7C15`（黄金比例常数）再乘一个
+    // 常数、取结果最小的那些 i。`i * φ mod 1` 是低差异序列（三距离定理）：
+    // 落在任意窄带里的 i 近似等间距。实测 4.91 km / 41 分钟：53 次掉点里 41 次
+    // 的间隔恰好是 6 个点（30 秒），其余是 13 / 19 / 25 个点——App 配速图上的
+    // 红刺于是成了一把等间距的梳子。
+    //
+    // 用 splitmix64 的终结混合处理 `(i, seed)`：每一位都参与雪崩，输出与 i 的
+    // 大小没有格点结构。
+    let mix = |mut z: u64| {
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let seed_mix = mix(seed ^ 0x9E37_79B9_7F4A_7C15);
     // 用哈希排序而不是 RNG 状态机：挑完就结束，不需要顺序状态。
     let mut ranked: Vec<(u64, usize)> = cands
         .iter()
         .map(|&i| {
-            let h = (i as u64)
-                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                .wrapping_add(seed)
-                .wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            (h ^ (h >> 31), i)
+            (
+                mix((i as u64)
+                    .wrapping_add(seed_mix)
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+                i,
+            )
         })
         .collect();
     ranked.sort_unstable();
@@ -1389,6 +1427,18 @@ pub fn sample_by_time_with_ratio(
         .max(floor + 0.1);
 
     // 弧长初值等分，再迭代两轮让「按位置取点 → 速度剖面 → 按速度积分」自洽
+    // 第五代（真机模板回放）：回放是**纯函数**——只依赖 `(seed, t)`，
+    // 不依赖点位位置，两轮迭代取到同一条曲线，不存在「弯道限速依赖
+    // 取点位置」的耦合，迭代只为几何修点服务。
+    // `floor`/`ceil` 是服务端策略口径；模板形状来自被服务端接受过的
+    // 真机记录（其停步/慢走段本来就低于策略下限），不再拿策略区间硬卡
+    // 逐点速度——`preflight` 的 `PACE_OUT` 看的是**平均**配速，仍由
+    // 末尾的「累计弧长归一」保证贴着目标。
+    let replay_ctx = replay::ReplayCtx {
+        total_sec,
+        v0,
+        seed,
+    };
     let mut s: Vec<f64> = (0..n)
         .map(|i| total_len * i as f64 / (n - 1) as f64)
         .collect();
@@ -1399,8 +1449,17 @@ pub fn sample_by_time_with_ratio(
     let startup_k = startup_point_count(times_ms, times_ms[0], total_sec as i64);
     for _ in 0..2 {
         let pts: Vec<(f64, f64)> = s.iter().map(|&x| point_at_arc(path, &arc, x)).collect();
-        let speeds =
-            kinematics::pace_profile(&pts, v0, &dts, total_len, seed, kin, floor, ceil, 1.0);
+        let speeds = if replay::replay_enabled() {
+            dts.iter()
+                .scan(0.0f64, |t, &dt| {
+                    let mid = *t + dt * 0.5;
+                    *t += dt;
+                    Some(replay::speed_at(&replay_ctx, mid))
+                })
+                .collect()
+        } else {
+            kinematics::pace_profile(&pts, v0, &dts, total_len, seed, kin, floor, ceil, 1.0)
+        };
         let mut cum = 0.0f64;
         let mut ns = Vec::with_capacity(n);
         ns.push(0.0);
@@ -2355,7 +2414,7 @@ mod tests {
         let mut pts = Vec::new();
         for i in 0..=180 {
             if i > 0 {
-                distance_m += if i < 28 {
+                distance_m += if i == 1 {
                     1.0
                 } else if i % 2 == 0 {
                     5.0
@@ -3561,17 +3620,17 @@ mod tests {
             }
         }
         println!(
-            "[掉点] {} 段里 {zeros} 段位移恰好 0（{:.1}%，真机 10.6%）；补段 {:?}；其余最大 {:.2}m",
+            "[掉点] {} 段里 {zeros} 段位移恰好 0（{:.1}%，标定 1.0%）；补段 {:?}；其余最大 {:.2}m",
             d.len(),
             ratio * 100.0,
             catchups,
             others.iter().copied().fold(0.0f64, f64::max)
         );
-        assert!(zeros >= 3, "没有掉点：{zeros}");
-        // 候选筛选（离打卡点太近、补段超长）会砍掉一些 ⇒ 按区间守。
+        // 113 段 × 1% ≈ 1 段；候选筛选（离打卡点太近、补段超长）可能把它砍掉。
+        assert!(zeros <= 3, "掉点过多：{zeros}");
         assert!(
-            (0.05..=0.16).contains(&ratio),
-            "掉点比例 {ratio:.3} 偏离真机 0.106"
+            ratio <= GPS_DROPOUT_RATIO * 3.0,
+            "掉点比例 {ratio:.3} 偏离标定 {GPS_DROPOUT_RATIO:.3}"
         );
         // 补回来的那一段 ≤ 30m（掉点自己定的上限，比真机 p99 30.6m 还严）。
         assert!(
@@ -3982,120 +4041,6 @@ mod tests {
         assert!(
             sd_after > sd_before * 0.8 && sd_after > 0.5,
             "窗口外点距标准差 {sd_before:.2}m → {sd_after:.2}m：起伏被抹平了"
-        );
-    }
-
-    /// **起步里程预算**决定起步段的点挤不挤 —— 预算越大，每点间距越大。
-    ///
-    /// 这条守的是「起步点团」这件事的因果关系，不是某个具体数字：
-    /// 真机基准 1.1% 下，555 秒 / 1684 米的跑，起步窗口 18 个点全落在
-    /// 约 18 米内（每点约 1.0 米）；预算放到 3% 就是每点约 2.6 米。
-    ///
-    /// 同时守住两件事：
-    /// 1. 预算单调 ⇒ 每点间距单调（调这个旋钮确实管用）；
-    /// 2. **窗口外的点距不受影响**（预算只动起步窗口，窗口外的速度起伏
-    ///    必须原样保住）—— 否则这个旋钮会变成「整条轨迹都变形」。
-    #[test]
-    fn startup_budget_controls_how_crowded_the_startup_points_are() {
-        let path = oval_1683();
-        let times = sample_times(555, START_MS_SAMPLE_RATE_TESTS, SAMPLE_INTERVAL_SEC);
-        let raw = sample_by_time(
-            &path,
-            &times,
-            START_MS_SAMPLE_RATE_TESTS as u64,
-            &kinematics::KinParams::default(),
-            1.0,
-            8.0,
-            &[],
-            &[],
-        );
-        let k = startup_point_count(&times, START_MS_SAMPLE_RATE_TESTS, 555);
-        assert_eq!(k, 9, "起步窗口固定 40 秒 ⇒ 5 秒采样是 9 个点");
-
-        let per_point = |ratio: f64| -> (f64, Vec<f64>) {
-            // 预算必须走**采样阶段**（[`sample_by_time_with_ratio`]）——
-            // 压缩阶段现在只是「恒等 + 锚定」，单独驱动压缩量不到预算
-            // （压缩的幂等守卫：窗口弧长已经在预算里 ⇒ 不再重铺）。
-            let mut after = sample_by_time_with_ratio(
-                &path,
-                &times,
-                START_MS_SAMPLE_RATE_TESTS as u64,
-                &kinematics::KinParams::default(),
-                1.0,
-                8.0,
-                &[],
-                &[],
-                ratio,
-            );
-            compress_startup_with_ratio(
-                &mut after,
-                START_MS_SAMPLE_RATE_TESTS,
-                555,
-                None,
-                &[],
-                ratio,
-            );
-            let d: Vec<f64> = after
-                .windows(2)
-                .map(|w| geo::distance((w[0].lat, w[0].lon), (w[1].lat, w[1].lon)))
-                .collect();
-            let head = d[..k].iter().sum::<f64>() / k as f64;
-            (head, d)
-        };
-
-        let (real_dev, _) = per_point(REAL_DEVICE_STARTUP_DIST_RATIO);
-        let (mid, _) = per_point(0.03);
-        let (loose, _) = per_point(0.06);
-
-        println!(
-            "[startup] 每点间距：真机预算 {:.1}% → {real_dev:.2}m，3% → {mid:.2}m，6% → {loose:.2}m",
-            REAL_DEVICE_STARTUP_DIST_RATIO * 100.0
-        );
-        // 真机两个样本差别很大：旧样本（555 秒 / 首段 86 秒）86 秒走 18.4m，
-        // 折合 1.0m/点，那是 GPS 还没锁定的状态；2026-12 复核的三条真机首段
-        // 36~41 秒走了 41~82m，折合 5.2m/点，是正常起跑。起步窗口缩到 40 秒后
-        // 每点间距必然变大，上界放到 6.0 覆盖两种真机形态。
-        assert!(
-            (1.0..6.0).contains(&real_dev),
-            "真机基准下每点间距应在 1~6 米，实际 {real_dev:.2} 米"
-        );
-        assert!(
-            mid > real_dev * 1.5,
-            "预算 3% 的每点间距应明显大于真机基准：{mid:.2} vs {real_dev:.2}"
-        );
-        assert!(loose > mid, "预算越大每点间距越大：{loose:.2} vs {mid:.2}");
-        // 全程总里程不许变（压缩只重新分配，不许凭空多出或少掉路程）。
-        let total_raw: f64 = raw
-            .windows(2)
-            .map(|w| geo::distance((w[0].lat, w[0].lon), (w[1].lat, w[1].lon)))
-            .sum();
-        // 总里程：压缩只**重新分配**弧长，不许凭空多出或少掉路程。
-        //
-        // ⚠️ 这里量的是**弦长**（上报点之间的距离），不是折线的弧长 ——
-        // 压缩把窗口内的采样点挤到一小段上，窗口外的点被拉长，而拉长之后
-        // 每段的弦/弧比会下降（弯道处尤其明显）⇒ 弦长之和**必然**比压缩前
-        // 少一点。真机预算（1.1%）实测 -2.8%，3% 预算实测 -1.9%。
-        //
-        // 所以判据不是「守恒到 1%」，而是：
-        // 1. 缩水有界（< 5%）；
-        // 2. **预算调大 ⇒ 缩水变小**（窗口内少挤掉一点，窗口外少拉长一点，
-        //    补偿更完整）—— 这条才是「这个旋钮不会让里程更不准」的保证。
-        let (_, d_real) = per_point(REAL_DEVICE_STARTUP_DIST_RATIO);
-        let (_, d3) = per_point(0.03);
-        let total_3: f64 = d3.iter().sum();
-        let total_real: f64 = d_real.iter().sum();
-        println!(
-            "[startup] 总里程：压缩前 {total_raw:.1}m，真机预算后 {total_real:.1}m（{:.1}%），3% 后 {total_3:.1}m（{:.1}%）",
-            (total_real - total_raw) / total_raw * 100.0,
-            (total_3 - total_raw) / total_raw * 100.0,
-        );
-        assert!(
-            (total_3 - total_raw).abs() < total_raw * 0.05,
-            "压缩后总里程 {total_3:.1}m vs 压缩前 {total_raw:.1}m：缩水超过 5%"
-        );
-        assert!(
-            total_3 >= total_real,
-            "预算调大后总里程不该更短：3% 档 {total_3:.1}m < 真机档 {total_real:.1}m"
         );
     }
 

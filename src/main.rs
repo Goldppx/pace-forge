@@ -529,6 +529,46 @@ fn local_check(dist_km: f64, dur_min: f64) {
     println!("  总步数      {}", sim.total_steps);
     println!("  平均步频    {:.1} 步/分", sim.avg_cadence);
 
+    // 逐点/逐桶导出（PACE_CHECK_DUMP=<path>）：离线形态分析用，不设就不写。
+    if let Ok(path) = std::env::var("PACE_CHECK_DUMP") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::File::create(&path) {
+            let _ = writeln!(f, "i,t_sec,dd_m,speed,cadence,stride_m");
+            for i in 0..pts3.len() {
+                let dd = if i == 0 {
+                    0.0
+                } else {
+                    pace_forge::track::geo::distance((pts3[i - 1].0, pts3[i - 1].1), (pts3[i].0, pts3[i].1))
+                };
+                let _ = writeln!(
+                    f,
+                    "{},{:.3},{:.3},{:.4},{:.2},{:.4}",
+                    i,
+                    (pts3[i].2 - start_ms) as f64 / 1000.0,
+                    dd,
+                    sim.speeds.get(i).copied().unwrap_or(f64::NAN),
+                    sim.cadences.get(i).copied().unwrap_or(f64::NAN),
+                    sim.strides.get(i).copied().unwrap_or(f64::NAN),
+                );
+            }
+            drop(f);
+            if let Ok(mut g) = std::fs::File::create(format!("{path}.buckets.csv")) {
+                let _ = writeln!(g, "i,begin_sec,distance_m,state,steps");
+                for (i, b) in sim.speed_buckets.iter().enumerate() {
+                    let _ = writeln!(
+                        g,
+                        "{},{},{:.2},{},{}",
+                        i,
+                        (b.begin_time - start_ms) / 1000,
+                        b.distance,
+                        b.state,
+                        sim.step_buckets.get(i).map_or(-1, |s| s.steps_num),
+                    );
+                }
+            }
+        }
+    }
+
     // 反检测体检
     let rep = inspect(
         &pts3.iter().map(|(a, b, _)| (*a, *b)).collect::<Vec<_>>(),
