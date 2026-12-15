@@ -671,7 +671,16 @@ pub fn run_full(
     if let Some(rrid) = out.record_id {
         match crate::api::records::get_record(client, rrid) {
             Ok(d) => {
-                let num = |k: &str| d.get(k).and_then(serde_json::Value::as_f64);
+                // 数字和「字符串形式的数字」都要认：服务端不同端点的字段类型
+                // 不一致，只认 `as_f64` 会让下面几条判定静默失效（数字读成
+                // `None`，等于整段检查从来没跑过）。
+                let num = |keys: &[&str]| -> Option<f64> {
+                    keys.iter().find_map(|k| match d.get(*k) {
+                        Some(serde_json::Value::Number(n)) => n.as_f64(),
+                        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
+                        _ => None,
+                    })
+                };
                 let cheat = d
                     .get("isCheat")
                     .and_then(serde_json::Value::as_i64)
@@ -680,8 +689,11 @@ pub fn run_full(
                     .get("stepFreqStatus")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(-1);
-                let vd = num("validDis");
-                let td = num("totalDis");
+                let vd = num(&["validDis", "validDistance"]);
+                let td = num(&["totalDis", "totalDistance"]);
+                if vd.is_none() || td.is_none() {
+                    log("! [verify] 记录详情里没找到 validDis/totalDis，扣量检查跳过");
+                }
                 let mut bad: Vec<String> = Vec::new();
                 if cheat != 0 {
                     bad.push(format!("isCheat={cheat}（被判作弊）"));

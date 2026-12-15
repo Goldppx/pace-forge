@@ -3,6 +3,9 @@
 //! 优先沿 OSM 路网走，路网不可用时退回瓦片路网；两条支路失败时
 //! 都返回 `None`，由调用方决定下一步。
 
+/// 打卡点离最近路网节点超过这个距离，就要拉一段直线来回（里程额外增长）。
+const FAR_FROM_ROAD_M: f64 = 30.0;
+
 /// 尝试沿 OSM 真实道路规划。任何一步失败都返回 None（静默降级）。
 pub(super) fn try_route_on_roads(
     fence: &[(f64, f64)],
@@ -153,8 +156,34 @@ pub(super) fn try_route_on_tiles(
         if best.0 <= 120.0 {
             *last = best.1;
             log(&format!(
-                "[tiles] 终点投影到最近道路节点，直线段从 {:.0}m 缩到 {:.0}m",
-                best.0, best.0
+                "[tiles] 终点投影到最近道路节点，末段直线从 {:.0}m 缩到 0m",
+                best.0
+            ));
+        }
+    }
+    // 打卡点离路网多远：`route_through_ex` 只沿节点走，点位离最近节点太远时，
+    // 后面 `pin_checkpoints_in_order` 只能把最近的顶点拽过去——轨迹上就是
+    // 一段「去 + 回」的直线，里程也跟着长这么多（实测 111m / 193m 两个点位
+    // 让 2140m 的目标跑出 2496m）。这里如实报出来，别让它变成一条无声的
+    // `[length] +16%`。
+    {
+        let cps = if end_is_fixed {
+            snapped.len().saturating_sub(1)
+        } else {
+            snapped.len()
+        };
+        let far = far_from_road(&graph.nodes, &snapped[..cps]);
+        for (i, d) in &far {
+            log(&format!(
+                "! [tiles] 打卡点 #{} 离最近路网 {d:.0}m：轨迹要拉 {:.0}m 直线往返（这段里程在目标之外）",
+                i + 1,
+                2.0 * d
+            ));
+        }
+        let extra: f64 = far.iter().map(|(_, d)| 2.0 * d).sum();
+        if extra > 50.0 {
+            log(&format!(
+                "! [tiles] 打卡点拉直线合计 +{extra:.0}m：实测里程会比目标多这么多，把围栏圈小一点或者用「手绘轨迹」绕开"
             ));
         }
     }
@@ -197,5 +226,50 @@ pub(super) fn try_route_on_tiles(
             log(&format!("[tiles] 图上走不通（{e}）"));
             None
         }
+    }
+}
+
+/// 找出离最近路网节点超过 [`FAR_FROM_ROAD_M`] 的点，返回 `(下标, 距离)`。
+///
+/// 这些点没法沿路走到，后面只能靠「把最近顶点拽过去」接上——轨迹上就是一段
+/// 去 + 回的直线。放在这里是为了能单独测，不必真的去拉一次瓦片。
+fn far_from_road(nodes: &[(f64, f64)], pts: &[(f64, f64)]) -> Vec<(usize, f64)> {
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (i, p) in pts.iter().enumerate() {
+        let d = nodes
+            .iter()
+            .map(|n| crate::track::geo::distance(*n, *p))
+            .fold(f64::MAX, f64::min);
+        if d > FAR_FROM_ROAD_M {
+            out.push((i, d));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn far_from_road_reports_only_the_off_road_points() {
+        // 赤道附近 1 度纬度约 111.32km，取 0.001 度 ≈ 111m
+        let nodes = [(0.0, 0.0), (0.0, 0.001), (0.0, 0.002)];
+        let pts = [(0.0, 0.0009), (0.001, 0.001), (0.0, 0.0015)];
+        let far = far_from_road(&nodes, &pts);
+        // 第 1 个点偏 0.0001 度（≈11m）不算远；第 2、3 个各偏 0.001 / 0.0005 度。
+        assert_eq!(far.len(), 2);
+        assert_eq!(far[0].0, 1);
+        assert!((far[0].1 - 111.0).abs() < 2.0, "{}", far[0].1);
+        assert_eq!(far[1].0, 2);
+        assert!((far[1].1 - 55.6).abs() < 2.0, "{}", far[1].1);
+    }
+
+    #[test]
+    fn far_from_road_is_empty_without_network() {
+        assert!(far_from_road(&[], &[(0.0, 0.0)]).is_empty());
     }
 }
