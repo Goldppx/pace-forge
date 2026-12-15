@@ -21,9 +21,10 @@ import {
   Sparkles,
   Trash2,
   Wand2,
+  X,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import type {
   AccountsResponse,
@@ -289,6 +290,10 @@ export function RunStudioPage() {
     initialDraft.planResult ?? null,
   );
   const [runResult, setRunResult] = useState<RunResponse | null>(null);
+  // 生成/提交完要把结果滚进视野：手机上结果卡片在页面最底下，不滚根本看不见。
+  const planResultRef = useRef<HTMLDivElement | null>(null);
+  const runResultRef = useRef<HTMLDivElement | null>(null);
+  const skipFirstPlanScroll = useRef(Boolean(initialDraft.planResult));
   const [confirmState, setConfirmState] = useState<{
     dist: number;
     dur: number;
@@ -580,6 +585,31 @@ export function RunStudioPage() {
 
   const drawnLengthM = useMemo(() => polylineLengthM(drawnPoints), [drawnPoints]);
 
+  // 结果落地后自动定位过去。首次渲染带着草稿里的旧结果时不动，免得一进页面就跳。
+  useEffect(() => {
+    if (!planResult) return;
+    if (skipFirstPlanScroll.current) {
+      skipFirstPlanScroll.current = false;
+      return;
+    }
+    const node = planResultRef.current;
+    if (!node) return;
+    const id = window.requestAnimationFrame(() => {
+      node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [planResult]);
+
+  useEffect(() => {
+    if (!runResult) return;
+    const node = runResultRef.current;
+    if (!node) return;
+    const id = window.requestAnimationFrame(() => {
+      node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [runResult]);
+
   const handleSmartRecommend = async (useOptimalDistance = false) => {
     setRecommendLoading(true);
     try {
@@ -772,6 +802,20 @@ export function RunStudioPage() {
     } catch (err) {
       toast.push(err instanceof Error ? err.message : '删除预设失败', 'error');
     }
+  };
+
+  /** 删掉手绘路线的第 `idx` 个点；删掉起点后下一个点自动顶上。 */
+  const removeDrawnPoint = (idx: number) => {
+    if (idx < 0 || idx >= drawnPoints.length) return;
+    const p = drawnPoints[idx];
+    const next = drawnPoints.filter((_, i) => i !== idx);
+    setDrawnPoints(next);
+    toast.push(
+      next.length === 0
+        ? '手绘轨迹已清空'
+        : `已删除${idx === 0 ? '起点' : `第 ${idx + 1} 点`}（${p[0].toFixed(5)}, ${p[1].toFixed(5)}）`,
+      'info',
+    );
   };
 
   const handleReverseRoute = () => {
@@ -1658,6 +1702,25 @@ export function RunStudioPage() {
               </div>
             )}
 
+            {(latStr.trim() || lngStr.trim()) && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--subtle)]/40 px-2.5 py-1 text-[11px] text-[var(--muted)]">
+                <span className="font-mono-num truncate">
+                  起点 {latStr.trim() || '—'}, {lngStr.trim() || '—'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLatStr('');
+                    setLngStr('');
+                    toast.push('已删除起点，规划时按围栏/打卡点自动取起点', 'info');
+                  }}
+                  className="shrink-0 cursor-pointer font-medium text-[var(--danger-text)] hover:underline"
+                >
+                  删除起点
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="mb-1 block text-[11px] text-[var(--muted)]">
@@ -1686,6 +1749,25 @@ export function RunStudioPage() {
                 />
               </div>
             </div>
+
+            {(endLatStr.trim() || endLngStr.trim()) && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--subtle)]/40 px-2.5 py-1 text-[11px] text-[var(--muted)]">
+                <span className="font-mono-num truncate">
+                  终点 {endLatStr.trim() || '—'}, {endLngStr.trim() || '—'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEndLatStr('');
+                    setEndLngStr('');
+                    toast.push('已删除终点，路线按闭环回起点', 'info');
+                  }}
+                  className="shrink-0 cursor-pointer font-medium text-[var(--danger-text)] hover:underline"
+                >
+                  删除终点
+                </button>
+              </div>
+            )}
 
             <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
               <input
@@ -1769,31 +1851,55 @@ export function RunStudioPage() {
           </div>
 
           {mapMode === 'draw' && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--warn-border)] bg-[var(--warn-soft)] px-3 py-2 text-xs text-[var(--warn-text)]">
-              <span>
-                在地图上逐点点击绘制路线 · 已绘 <b>{drawnPoints.length}</b> 点 · 约{' '}
-                <b className="font-mono-num">{(drawnLengthM / 1000).toFixed(2)} km</b>
-              </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setDrawnPoints((p) => p.slice(0, -1))}
-                  disabled={drawnPoints.length === 0}
-                >
-                  <RotateCcw className="size-3" />
-                  撤销
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setDrawnPoints([])}
-                  disabled={drawnPoints.length === 0}
-                >
-                  <Trash2 className="size-3" />
-                  清空
-                </Button>
+            <div className="mb-3 rounded-xl border border-[var(--warn-border)] bg-[var(--warn-soft)] px-3 py-2 text-xs text-[var(--warn-text)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  在地图上逐点点击绘制路线 · 已绘 <b>{drawnPoints.length}</b> 点 · 约{' '}
+                  <b className="font-mono-num">{(drawnLengthM / 1000).toFixed(2)} km</b>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setDrawnPoints((p) => p.slice(0, -1))}
+                    disabled={drawnPoints.length === 0}
+                  >
+                    <RotateCcw className="size-3" />
+                    撤销
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setDrawnPoints([])}
+                    disabled={drawnPoints.length === 0}
+                  >
+                    <Trash2 className="size-3" />
+                    清空
+                  </Button>
+                </div>
               </div>
+              {drawnPoints.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1">
+                  <span className="mr-0.5 text-[10px] opacity-80">点 × 删掉那个点：</span>
+                  {drawnPoints.map((p, i) => (
+                    <button
+                      key={`${i}-${p[0]}-${p[1]}`}
+                      type="button"
+                      onClick={() => removeDrawnPoint(i)}
+                      title={`删除${i === 0 ? '起点' : `第 ${i + 1} 点`}（${p[0].toFixed(5)}, ${p[1].toFixed(5)}）`}
+                      className={cn(
+                        'font-mono-num inline-flex cursor-pointer items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] leading-none',
+                        i === 0
+                          ? 'border-[var(--danger-border)] bg-[var(--surface)] font-semibold'
+                          : 'border-[var(--warn-border)] bg-[var(--surface)]',
+                      )}
+                    >
+                      {i === 0 ? '起' : i + 1}
+                      <X className="size-2.5" />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -1846,312 +1952,321 @@ export function RunStudioPage() {
       </div>
 
       {/* Preflight / Plan Result */}
-      {planResult && (
-        <Card className="p-5">
-          {planResult.ok === false ? (
-            <div className="space-y-3">
-              <div className="flex items-start gap-2 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2.5 text-xs text-[var(--danger-text)]">
-                <XCircle className="mt-0.5 size-4 shrink-0" />
-                <div>
-                  <div className="font-semibold">轨迹规划未完成</div>
-                  <div className="mt-0.5">{planResult.error || '服务端流程返回失败'}</div>
-                </div>
-              </div>
-              {planResult.logs && planResult.logs.length > 0 && (
-                <pre className="font-mono-num max-h-56 overflow-y-auto rounded-xl bg-[var(--subtle)] p-3 text-[11px] whitespace-pre-wrap text-[var(--ink)]">
-                  {planResult.logs.join('\n')}
-                </pre>
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <ShieldCheck className="size-4 text-[var(--brand)]" />
-                  <h2 className="text-sm font-semibold text-[var(--ink)]">提交前自检报告</h2>
-                  <Badge tone={planResult.blocked ? 'danger' : 'success'}>
-                    {planResult.blocked ? '存在致命阻断' : '自检通过'}
-                  </Badge>
-                  {(() => {
-                    const tm = planResult.trackMode;
-                    const logs = planResult.logs ?? [];
-                    const joined = logs.join('\n');
-                    if (tm === 'draw') return <Badge tone="info">路线：手绘轨迹</Badge>;
-                    if (tm === 'stadium_spatial')
-                      return <Badge tone="success">路线：操场空间环序</Badge>;
-                    if (tm === 'stadium') return <Badge tone="success">路线：操场绕圈</Badge>;
-                    if (/\[tiles\] 沿瓦片道路/.test(joined)) {
-                      const relaxed = joined.includes('宽松掩膜');
-                      return (
-                        <Badge tone="success">
-                          {relaxed ? '路网：高德瓦片（宽松掩膜）' : '路网：高德瓦片道路'}
-                        </Badge>
-                      );
-                    }
-                    if (/\[roads\] 路网 .*按真实道路规划/.test(joined)) {
-                      return <Badge tone="success">路网：OSM 真实道路</Badge>;
-                    }
-                    if (planResult.online === false) {
-                      return <Badge tone="neutral">离线预览</Badge>;
-                    }
-                    return <Badge tone="warn">未按路网（几何规划）</Badge>;
-                  })()}
-                  {planResult.stadiumFallback && <Badge tone="warn">操场判定失败已退回</Badge>}
-                  {planResult.issueSummary && (
-                    <Badge tone="neutral">{planResult.issueSummary}</Badge>
-                  )}
-                </div>
-                {planResult.policy && (
-                  <span className="font-mono-num text-xs text-[var(--muted)]">
-                    规则最小里程 {planResult.policy.minDistance}m · 有效时长{' '}
-                    {planResult.policy.validTime}s
-                  </span>
-                )}
-              </div>
-
-              {(() => {
-                const tm = planResult.trackMode;
-                if (
-                  planResult.online === false ||
-                  tm === 'draw' ||
-                  tm === 'stadium' ||
-                  tm === 'stadium_spatial'
-                ) {
-                  return null;
-                }
-                const logs = planResult.logs ?? [];
-                const joined = logs.join('\n');
-                if (
-                  /\[tiles\] 沿瓦片道路/.test(joined) ||
-                  /\[roads\] 路网 .*按真实道路规划/.test(joined)
-                ) {
-                  return null;
-                }
-                const reasons = logs.filter(
-                  (l) =>
-                    /^\[(roads|tiles|track)\]/.test(l) &&
-                    /(失败|没拿到|只有|改走|跳变|不连通|退回|不按|纯几何)/.test(l),
-                );
-                const why =
-                  reasons.length > 0 ? reasons[reasons.length - 1] : '当前区域暂无可用路网数据';
-                return (
-                  <div className="mt-3 flex items-start gap-2 rounded-xl border border-[var(--warn-border)] bg-[var(--warn-soft)]/70 px-3 py-2 text-xs text-[var(--warn-text)]">
-                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                    <div>
-                      <span className="font-semibold">本次未沿真实道路生成：</span>
-                      <span className="font-mono-num">{why}</span>
-                      <span className="ml-1 opacity-85">
-                        （几何规划仅保证围栏与已知禁区约束，如地图上穿楼可手绘轨迹或标注禁区）
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-                <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
-                  <div className="text-[11px] text-[var(--muted)]">实际里程</div>
-                  <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
-                    {planResult.actualLength ?? '—'} m
+      <div ref={planResultRef} className="scroll-mt-3">
+        {planResult && (
+          <Card className="p-5">
+            {planResult.ok === false ? (
+              <div className="space-y-3">
+                <div className="flex items-start gap-2 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2.5 text-xs text-[var(--danger-text)]">
+                  <XCircle className="mt-0.5 size-4 shrink-0" />
+                  <div>
+                    <div className="font-semibold">轨迹规划未完成</div>
+                    <div className="mt-0.5">{planResult.error || '服务端流程返回失败'}</div>
                   </div>
                 </div>
-                <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
-                  <div className="text-[11px] text-[var(--muted)]">轨迹点数</div>
-                  <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
-                    {planResult.pointCount ?? '—'}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
-                  <div className="text-[11px] text-[var(--muted)]">平均步频</div>
-                  <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
-                    {(planResult.avgCadence ?? 0).toFixed(1)}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
-                  <div className="text-[11px] text-[var(--muted)]">10 秒分桶</div>
-                  <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
-                    {planResult.bucketCount ?? '—'}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
-                  <div className="text-[11px] text-[var(--muted)]">步频自相关 r₁</div>
-                  <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
-                    {(planResult.stepAutocorr ?? planResult.autocorr) !== undefined
-                      ? (planResult.stepAutocorr ?? planResult.autocorr)!.toFixed(3)
-                      : '—'}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
-                  <div className="text-[11px] text-[var(--muted)]">打卡点命中</div>
-                  <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
-                    {planResult.checkpointTotal != null
-                      ? `${planResult.checkpointPassed ?? 0} / ${planResult.checkpointTotal}`
-                      : '无要求'}
-                  </div>
-                </div>
-              </div>
-
-              {(() => {
-                const coords = planResult.coords ?? [];
-                const durMin = planResult.duration ?? Number(duration);
-                if (coords.length < 3 || !Number.isFinite(durMin) || durMin <= 0) return null;
-                const samples = paceSamplesFromCoords(coords, durMin * 60);
-                if (samples.length < 3) return null;
-                return (
-                  <PaceCurveChart
-                    samples={samples}
-                    paceRange={planResult.policy?.paceRange}
-                    title="预演配速曲线"
-                    subtitle="提交前按 haversine 点距估算（已跳过起步窗口）"
-                    className="mt-4"
-                  />
-                );
-              })()}
-
-              {(() => {
-                const items = normalizePlanIssues(planResult);
-                if (items.length === 0) return null;
-                const hasWarnOrFatal = items.some(
-                  (x) => x.severity === 'fatal' || x.severity === 'warn',
-                );
-                const hasSelfCrossing = items.some((x) => x.text.includes('[TRACK_SELF_CROSSING]'));
-                return (
-                  <div className="mt-4 space-y-2">
-                    {hasWarnOrFatal && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--brand)]/30 bg-[var(--brand)]/5 px-3 py-2 text-xs">
-                        <span className="text-[var(--ink)]">
-                          {hasSelfCrossing
-                            ? '检测到轨迹自交或参数警告，可一键切换「空间环序（平滑闭环）」重测或应用「智能配参」。'
-                            : '检测到警告或阻断项，可一键应用「智能配参」自动消除步频、步幅与配速警告。'}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {hasSelfCrossing &&
-                            sportType === '1' &&
-                            routeMode !== 'stadium_spatial' && (
-                              <Button
-                                variant="primary"
-                                size="sm"
-                                onClick={() => {
-                                  setRouteMode('stadium_spatial');
-                                  setEndLatStr('');
-                                  setEndLngStr('');
-                                  void handlePlan('stadium_spatial');
-                                }}
-                                loading={planLoading}
-                              >
-                                <Compass className="size-3.5" />
-                                切换空间环序并重测
-                              </Button>
-                            )}
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => void handleSmartRecommend(false)}
-                            loading={recommendLoading}
-                          >
-                            <Wand2 className="size-3.5 text-[var(--brand)]" />
-                            一键修正参数
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                    {items.map((item, idx) => {
-                      const fatal = item.severity === 'fatal';
-                      const info = item.severity === 'info';
-                      return (
-                        <div
-                          key={idx}
-                          className={cn(
-                            'flex items-start gap-2 rounded-xl border px-3 py-2 text-xs',
-                            fatal
-                              ? 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
-                              : info
-                                ? 'border-[var(--border)] bg-[var(--subtle)]/70 text-[var(--muted)]'
-                                : 'border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]',
-                          )}
-                        >
-                          {fatal ? (
-                            <XCircle className="mt-0.5 size-3.5 shrink-0" />
-                          ) : info ? (
-                            <Info className="mt-0.5 size-3.5 shrink-0 text-[var(--muted)]" />
-                          ) : (
-                            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                          )}
-                          <span className="flex-1">{item.text}</span>
-                          {info && (
-                            <span className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
-                              参考提示 · 不影响提交
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-
-              {planResult.logs && planResult.logs.length > 0 && (
-                <details className="mt-4">
-                  <summary className="cursor-pointer text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)]">
-                    查看生成日志（{planResult.logs.length} 条）
-                  </summary>
-                  <pre className="font-mono-num mt-2 max-h-56 overflow-y-auto rounded-xl bg-[var(--subtle)] p-3 text-[11px] whitespace-pre-wrap text-[var(--ink)]">
+                {planResult.logs && planResult.logs.length > 0 && (
+                  <pre className="font-mono-num max-h-56 overflow-y-auto rounded-xl bg-[var(--subtle)] p-3 text-[11px] whitespace-pre-wrap text-[var(--ink)]">
                     {planResult.logs.join('\n')}
                   </pre>
-                </details>
-              )}
-            </>
-          )}
-        </Card>
-      )}
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ShieldCheck className="size-4 text-[var(--brand)]" />
+                    <h2 className="text-sm font-semibold text-[var(--ink)]">提交前自检报告</h2>
+                    <Badge tone={planResult.blocked ? 'danger' : 'success'}>
+                      {planResult.blocked ? '存在致命阻断' : '自检通过'}
+                    </Badge>
+                    {(() => {
+                      const tm = planResult.trackMode;
+                      const logs = planResult.logs ?? [];
+                      const joined = logs.join('\n');
+                      if (tm === 'draw') return <Badge tone="info">路线：手绘轨迹</Badge>;
+                      if (tm === 'stadium_spatial')
+                        return <Badge tone="success">路线：操场空间环序</Badge>;
+                      if (tm === 'stadium') return <Badge tone="success">路线：操场绕圈</Badge>;
+                      if (/\[tiles\] 沿瓦片道路/.test(joined)) {
+                        const relaxed = joined.includes('宽松掩膜');
+                        return (
+                          <Badge tone="success">
+                            {relaxed ? '路网：高德瓦片（宽松掩膜）' : '路网：高德瓦片道路'}
+                          </Badge>
+                        );
+                      }
+                      if (/\[roads\] 路网 .*按真实道路规划/.test(joined)) {
+                        return <Badge tone="success">路网：OSM 真实道路</Badge>;
+                      }
+                      if (planResult.online === false) {
+                        return <Badge tone="neutral">离线预览</Badge>;
+                      }
+                      return <Badge tone="warn">未按路网（几何规划）</Badge>;
+                    })()}
+                    {planResult.stadiumFallback && <Badge tone="warn">操场判定失败已退回</Badge>}
+                    {planResult.issueSummary && (
+                      <Badge tone="neutral">{planResult.issueSummary}</Badge>
+                    )}
+                  </div>
+                  {planResult.policy && (
+                    <span className="font-mono-num text-xs text-[var(--muted)]">
+                      规则最小里程 {planResult.policy.minDistance}m · 有效时长{' '}
+                      {planResult.policy.validTime}s
+                    </span>
+                  )}
+                </div>
+
+                {(() => {
+                  const tm = planResult.trackMode;
+                  if (
+                    planResult.online === false ||
+                    tm === 'draw' ||
+                    tm === 'stadium' ||
+                    tm === 'stadium_spatial'
+                  ) {
+                    return null;
+                  }
+                  const logs = planResult.logs ?? [];
+                  const joined = logs.join('\n');
+                  if (
+                    /\[tiles\] 沿瓦片道路/.test(joined) ||
+                    /\[roads\] 路网 .*按真实道路规划/.test(joined)
+                  ) {
+                    return null;
+                  }
+                  const reasons = logs.filter(
+                    (l) =>
+                      /^\[(roads|tiles|track)\]/.test(l) &&
+                      /(失败|没拿到|只有|改走|跳变|不连通|退回|不按|纯几何)/.test(l),
+                  );
+                  const why =
+                    reasons.length > 0 ? reasons[reasons.length - 1] : '当前区域暂无可用路网数据';
+                  return (
+                    <div className="mt-3 flex items-start gap-2 rounded-xl border border-[var(--warn-border)] bg-[var(--warn-soft)]/70 px-3 py-2 text-xs text-[var(--warn-text)]">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                      <div>
+                        <span className="font-semibold">本次未沿真实道路生成：</span>
+                        <span className="font-mono-num">{why}</span>
+                        <span className="ml-1 opacity-85">
+                          （几何规划仅保证围栏与已知禁区约束，如地图上穿楼可手绘轨迹或标注禁区）
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+                  <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
+                    <div className="text-[11px] text-[var(--muted)]">实际里程</div>
+                    <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
+                      {planResult.actualLength ?? '—'} m
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
+                    <div className="text-[11px] text-[var(--muted)]">轨迹点数</div>
+                    <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
+                      {planResult.pointCount ?? '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
+                    <div className="text-[11px] text-[var(--muted)]">平均步频</div>
+                    <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
+                      {(planResult.avgCadence ?? 0).toFixed(1)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
+                    <div className="text-[11px] text-[var(--muted)]">10 秒分桶</div>
+                    <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
+                      {planResult.bucketCount ?? '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
+                    <div className="text-[11px] text-[var(--muted)]">步频自相关 r₁</div>
+                    <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
+                      {(planResult.stepAutocorr ?? planResult.autocorr) !== undefined
+                        ? (planResult.stepAutocorr ?? planResult.autocorr)!.toFixed(3)
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--subtle)]/60 p-3">
+                    <div className="text-[11px] text-[var(--muted)]">打卡点命中</div>
+                    <div className="font-mono-num mt-1 text-base font-bold text-[var(--ink)]">
+                      {planResult.checkpointTotal != null
+                        ? `${planResult.checkpointPassed ?? 0} / ${planResult.checkpointTotal}`
+                        : '无要求'}
+                    </div>
+                  </div>
+                </div>
+
+                {(() => {
+                  const coords = planResult.coords ?? [];
+                  const durMin = planResult.duration ?? Number(duration);
+                  if (coords.length < 3 || !Number.isFinite(durMin) || durMin <= 0) return null;
+                  const samples = paceSamplesFromCoords(coords, durMin * 60);
+                  if (samples.length < 3) return null;
+                  return (
+                    <PaceCurveChart
+                      samples={samples}
+                      paceRange={planResult.policy?.paceRange}
+                      title="预演配速曲线"
+                      subtitle="提交前按 haversine 点距估算（已跳过起步窗口）"
+                      className="mt-4"
+                    />
+                  );
+                })()}
+
+                {(() => {
+                  const items = normalizePlanIssues(planResult);
+                  if (items.length === 0) return null;
+                  const hasWarnOrFatal = items.some(
+                    (x) => x.severity === 'fatal' || x.severity === 'warn',
+                  );
+                  const hasSelfCrossing = items.some((x) =>
+                    x.text.includes('[TRACK_SELF_CROSSING]'),
+                  );
+                  return (
+                    <div className="mt-4 space-y-2">
+                      {hasWarnOrFatal && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--brand)]/30 bg-[var(--brand)]/5 px-3 py-2 text-xs">
+                          <span className="text-[var(--ink)]">
+                            {hasSelfCrossing
+                              ? '检测到轨迹自交或参数警告，可一键切换「空间环序（平滑闭环）」重测或应用「智能配参」。'
+                              : '检测到警告或阻断项，可一键应用「智能配参」自动消除步频、步幅与配速警告。'}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {hasSelfCrossing &&
+                              sportType === '1' &&
+                              routeMode !== 'stadium_spatial' && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => {
+                                    setRouteMode('stadium_spatial');
+                                    setEndLatStr('');
+                                    setEndLngStr('');
+                                    void handlePlan('stadium_spatial');
+                                  }}
+                                  loading={planLoading}
+                                >
+                                  <Compass className="size-3.5" />
+                                  切换空间环序并重测
+                                </Button>
+                              )}
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void handleSmartRecommend(false)}
+                              loading={recommendLoading}
+                            >
+                              <Wand2 className="size-3.5 text-[var(--brand)]" />
+                              一键修正参数
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                      {items.map((item, idx) => {
+                        const fatal = item.severity === 'fatal';
+                        const info = item.severity === 'info';
+                        return (
+                          <div
+                            key={idx}
+                            className={cn(
+                              'flex items-start gap-2 rounded-xl border px-3 py-2 text-xs',
+                              fatal
+                                ? 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
+                                : info
+                                  ? 'border-[var(--border)] bg-[var(--subtle)]/70 text-[var(--muted)]'
+                                  : 'border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]',
+                            )}
+                          >
+                            {fatal ? (
+                              <XCircle className="mt-0.5 size-3.5 shrink-0" />
+                            ) : info ? (
+                              <Info className="mt-0.5 size-3.5 shrink-0 text-[var(--muted)]" />
+                            ) : (
+                              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                            )}
+                            <span className="flex-1">{item.text}</span>
+                            {info && (
+                              <span className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+                                参考提示 · 不影响提交
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+
+                {planResult.logs && planResult.logs.length > 0 && (
+                  <details className="mt-4">
+                    <summary className="cursor-pointer text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)]">
+                      查看生成日志（{planResult.logs.length} 条）
+                    </summary>
+                    <pre className="font-mono-num mt-2 max-h-56 overflow-y-auto rounded-xl bg-[var(--subtle)] p-3 text-[11px] whitespace-pre-wrap text-[var(--ink)]">
+                      {planResult.logs.join('\n')}
+                    </pre>
+                  </details>
+                )}
+              </>
+            )}
+          </Card>
+        )}
+      </div>
 
       {/* Submit Result */}
-      {runResult && (
-        <Card className="border-[var(--brand-border)] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--brand-text)]">
-              <CheckCircle2 className="size-4" />
-              {runResult.submitted ? '成绩提交成功' : '提交流程结束'}
+
+      <div ref={runResultRef} className="scroll-mt-3">
+        {runResult && (
+          <Card className="border-[var(--brand-border)] p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--brand-text)]">
+                <CheckCircle2 className="size-4" />
+                {runResult.submitted ? '成绩提交成功' : '提交流程结束'}
+              </div>
+              <button
+                type="button"
+                onClick={() => setRunResult(null)}
+                className="cursor-pointer text-xs text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                关闭
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setRunResult(null)}
-              className="cursor-pointer text-xs text-[var(--muted)] hover:text-[var(--ink)]"
-            >
-              关闭
-            </button>
-          </div>
-          <div className="font-mono-num mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
-            <div>
-              <span className="text-[var(--muted)]">记录 ID</span>
-              <div className="font-semibold text-[var(--ink)]">{runResult.recordId ?? '—'}</div>
-            </div>
-            <div>
-              <span className="text-[var(--muted)]">里程</span>
-              <div className="font-semibold text-[var(--ink)]">{runResult.distance} m</div>
-            </div>
-            <div>
-              <span className="text-[var(--muted)]">步数</span>
-              <div className="font-semibold text-[var(--ink)]">{runResult.steps}</div>
-            </div>
-            <div>
-              <span className="text-[var(--muted)]">平均步频</span>
-              <div className="font-semibold text-[var(--ink)]">
-                {(runResult.cadence || 0).toFixed(1)} 步/分
+            <div className="font-mono-num mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
+              <div>
+                <span className="text-[var(--muted)]">记录 ID</span>
+                <div className="font-semibold text-[var(--ink)]">{runResult.recordId ?? '—'}</div>
+              </div>
+              <div>
+                <span className="text-[var(--muted)]">里程</span>
+                <div className="font-semibold text-[var(--ink)]">{runResult.distance} m</div>
+              </div>
+              <div>
+                <span className="text-[var(--muted)]">步数</span>
+                <div className="font-semibold text-[var(--ink)]">{runResult.steps}</div>
+              </div>
+              <div>
+                <span className="text-[var(--muted)]">平均步频</span>
+                <div className="font-semibold text-[var(--ink)]">
+                  {(runResult.cadence || 0).toFixed(1)} 步/分
+                </div>
+              </div>
+              <div>
+                <span className="text-[var(--muted)]">OBS 明细</span>
+                <div className="font-semibold text-[var(--ink)]">
+                  {runResult.obsKeys ?? 0} 个 key
+                </div>
               </div>
             </div>
-            <div>
-              <span className="text-[var(--muted)]">OBS 明细</span>
-              <div className="font-semibold text-[var(--ink)]">{runResult.obsKeys ?? 0} 个 key</div>
-            </div>
-          </div>
-          {runResult.logs && runResult.logs.length > 0 && (
-            <pre className="font-mono-num mt-3 max-h-60 overflow-y-auto rounded-xl bg-[var(--subtle)] p-3 text-[11px] whitespace-pre-wrap text-[var(--ink)]">
-              {runResult.logs.join('\n')}
-            </pre>
-          )}
-        </Card>
-      )}
+            {runResult.logs && runResult.logs.length > 0 && (
+              <pre className="font-mono-num mt-3 max-h-60 overflow-y-auto rounded-xl bg-[var(--subtle)] p-3 text-[11px] whitespace-pre-wrap text-[var(--ink)]">
+                {runResult.logs.join('\n')}
+              </pre>
+            )}
+          </Card>
+        )}
+      </div>
 
       {/* Save Preset Modal */}
       <Modal
