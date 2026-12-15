@@ -235,6 +235,67 @@ pub fn gps_jitter(points: &mut [TrackPoint], seed: u64, pinned: &[usize]) -> usi
 mod tests {
     use super::*;
 
+    /// 抖动必须放过**所有**吸附命中的打卡点，包括本来就精确命中的那些。
+    ///
+    /// 真机 CP_MISS（0.6m / 1.8m，Fatal）就是这么来的：吸附 3/5（另外两个
+    /// before≈0 未 `shifted`）→ 调用方只把 `shifted` 收进 pinned → 抖动把
+    /// 这两个点推出 0.5m 命中圈。这里把「吸附 → 全量 pinned → 抖动」整条链
+    /// 摆一遍，两个点都必须在 0.5m 内。
+    #[test]
+    fn jitter_keeps_every_snapped_checkpoint() {
+        let lat0 = 45.0f64;
+        let lng0 = 123.0f64;
+        let step = 15.0 / (111_320.0 * lat0.to_radians().cos());
+        let mut pts: Vec<crate::track::TrackPoint> = (0..120)
+            .map(|i| crate::track::TrackPoint {
+                lat: lat0,
+                lon: lng0 + f64::from(i) * step,
+                time_ms: i64::from(i) * 5000,
+            })
+            .collect();
+        // 一个正好踩在采样点上，一个偏 3m（要真被吸附）。
+        let exact = (pts[20].lat, pts[20].lon);
+        let off = (lat0 + 3.0 / 111_320.0, pts[60].lon);
+        let cps = vec![exact, off];
+
+        let snap = crate::track::snap_checkpoints(&mut pts, &cps);
+        assert_eq!(snap.moved(), 1, "偏 3m 的那个应该被吸附，正踩的那个不该动");
+        let pinned: Vec<usize> = snap.items.iter().map(|s| s.index).collect();
+        assert_eq!(pinned.len(), 2, "两个打卡点都要钉住");
+
+        gps_jitter(&mut pts, 42, &pinned);
+        for (i, cp) in cps.iter().enumerate() {
+            let best = pts
+                .iter()
+                .map(|p| crate::track::distance((p.lat, p.lon), *cp))
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                best <= 0.5,
+                "打卡点 {i} 抖动后最近采样点 {best:.2}m，超出 0.5m 命中圈"
+            );
+        }
+
+        // 反证：只钉 `shifted` 的那些，正好踩在点位上的那个会被抖出命中圈。
+        let mut pts2: Vec<crate::track::TrackPoint> = (0..120)
+            .map(|i| crate::track::TrackPoint {
+                lat: lat0,
+                lon: lng0 + f64::from(i) * step,
+                time_ms: i64::from(i) * 5000,
+            })
+            .collect();
+        let _ = crate::track::snap_checkpoints(&mut pts2, &cps);
+        let only_shifted: Vec<usize> = vec![snap.items[1].index];
+        gps_jitter(&mut pts2, 42, &only_shifted);
+        let drift = pts2
+            .iter()
+            .map(|p| crate::track::distance((p.lat, p.lon), cps[0]))
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            drift > 0.5,
+            "只钉 shifted 时应该把精确命中点抖出去（实测 {drift:.2}m），测试本身失效"
+        );
+    }
+
     fn ctx(total_sec: f64, v0: f64, seed: u64) -> ReplayCtx {
         ReplayCtx {
             total_sec,

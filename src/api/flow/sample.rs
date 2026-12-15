@@ -166,12 +166,7 @@ pub(super) fn sample_stage(
     // 上一步的 `nudge_to` 是按 1/(k+1) 衰减平移的，挪完没复查间距：原本贴着
     // 上限的（6.3 m/s × 5s = 31.5m）再被拉开就成了 38.7m / 7.74 m/s，超了
     // 服务端的单点速度上限，App 上是一条斜穿场地的直线。这里只动非打卡点。
-    let pinned: Vec<usize> = snap
-        .items
-        .iter()
-        .filter(|s| s.shifted)
-        .map(|s| s.index)
-        .collect();
+    let pinned = pinned_indices(&snap);
     let max_gap = crate::api::submit::MAX_POINT_SPEED_MPS * crate::track::SAMPLE_INTERVAL_SEC;
     let clamped = crate::track::clamp_sample_gaps(&mut track_points, &pinned, max_gap);
     // ⓹.6 拐角补位：把跨过拐角的上报点挪到拐角上（插点会被 SAMPLE_RATE_SHORT 拦）。
@@ -388,6 +383,15 @@ pub(super) struct SampleStage {
     pub(super) real_len: i64,
     /// 采样点的 `(lat, lng, time_ms)`，给仿真用。
     pub(super) timed: Vec<(f64, f64, i64)>,
+}
+
+/// 吸附命中的采样点下标——**包含**本来就精确命中（`shifted == false`）的那些。
+///
+/// 只收 `shifted` 会漏掉「规划阶段就把采样点放在点位上」的打卡点：它们没被
+/// 吸附改动过，于是不会被钉住，随后的 GPS 抖动（σ0.9m/轴，位移 sd≈1m）就能
+/// 把它们推出 0.5m 的命中圈——真机实测残距 0.6m / 1.8m，`CP_MISS` 当场 Fatal。
+pub(super) fn pinned_indices(snap: &crate::track::SnapReport) -> Vec<usize> {
+    snap.items.iter().map(|s| s.index).collect()
 }
 
 /// 只做到自检为止（不发任何写请求）。
@@ -673,5 +677,39 @@ pub(super) fn warn_point_order(
                 dup.join("；")
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 吸附里「本来就精确命中」的打卡点也必须被钉住。
+    ///
+    /// 真机记录：`snap.moved() = 3/5`，另外两个 `before_m ≈ 0`（规划阶段就把
+    /// 采样点放在点位上了）→ 只按 `shifted` 收 pinned 会把它们漏掉，GPS 抖动
+    /// 把残距推到 0.6m / 1.8m，两条 `CP_MISS` 都是 Fatal，整单发不出去。
+    #[test]
+    fn pinned_includes_exact_hits() {
+        let rep = crate::track::SnapReport {
+            items: vec![
+                crate::track::CheckpointSnap {
+                    cp: 0,
+                    index: 7,
+                    before_m: 3.1,
+                    after_m: 0.0,
+                    shifted: true,
+                },
+                crate::track::CheckpointSnap {
+                    cp: 1,
+                    index: 42,
+                    before_m: 0.0,
+                    after_m: 0.0,
+                    shifted: false,
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(pinned_indices(&rep), vec![7, 42]);
     }
 }
