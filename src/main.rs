@@ -543,15 +543,17 @@ fn local_check(dist_km: f64, dur_min: f64) {
                         (pts3[i].0, pts3[i].1),
                     )
                 };
+                // 末点没有「下一段」，逐点派生量留空而不是写 NaN。
+                let cell = |v: Option<f64>, fmt: fn(f64) -> String| v.map_or_else(String::new, fmt);
                 let _ = writeln!(
                     f,
-                    "{},{:.3},{:.3},{:.4},{:.2},{:.4}",
+                    "{},{:.3},{:.3},{},{},{}",
                     i,
                     (pts3[i].2 - start_ms) as f64 / 1000.0,
                     dd,
-                    sim.speeds.get(i).copied().unwrap_or(f64::NAN),
-                    sim.cadences.get(i).copied().unwrap_or(f64::NAN),
-                    sim.strides.get(i).copied().unwrap_or(f64::NAN),
+                    cell(sim.speeds.get(i).copied(), |v| format!("{v:.4}")),
+                    cell(sim.cadences.get(i).copied(), |v| format!("{v:.2}")),
+                    cell(sim.strides.get(i).copied(), |v| format!("{v:.4}")),
                 );
             }
             drop(f);
