@@ -52,14 +52,27 @@ pub const MAX_POINT_SPEED_MPS: f64 = 6.3;
 /// 的末段就是 1.0 秒 / 3.8 米），肉眼可辨。短的往上一窗借，借不动就留着。
 pub const MIN_SEGMENT_SEC: i64 = 3;
 
-/// 计算 `speed` 字段：配速（分/公里）× 1000。
+/// 计算 `speed` 字段：`round(配速（分/公里）, 2) × 1000`。
+///
+/// 真机 `UploadFormatEntity.setSpeed` 是**先留两位小数再乘 1000**：
+///
+/// ```java
+/// public void setSpeed(double d) {
+///     this.speed = (long) (AppExtendKt.OooOoo0(d, 2) * 1000.0);
+/// }
+/// ```
+///
+/// 所以线上报文的 `speed` 恒为 10 的整数倍（配速 6.736 → 6.74 → 6740），
+/// 服务端 `avg_speed` 也是两位小数口径。若直接 `(pace × 1000).round()`，
+/// 同样的跑会发出 6736 这类尾数，与官方报文可区分。
 #[must_use]
 pub fn speed_field(distance_m: f64, time_sec: i64) -> i64 {
     if distance_m <= 0.0 || time_sec <= 0 {
         return 0;
     }
     let pace_min = (time_sec as f64 / 60.0) / (distance_m / 1000.0);
-    (pace_min * 1000.0).round() as i64
+    // 先按真机口径保留两位小数，再放大 1000 倍；结果恒为 10 的倍数。
+    ((pace_min * 100.0).round() as i64) * 10
 }
 
 /// 官方卡路里分档：由配速（分/公里）取 MET。

@@ -29,10 +29,12 @@
 - **[仅修复]** 地图重绘开销：手绘轨迹改成独立图层增量 `setLatLngs`（5000 点时不再逐点重建整组）；`fitBounds` 加形状指纹，输入变化不再把视角反复拉回；`planResult?.coords ?? []` 换成 `useMemo` 稳定引用。
 - **[仅修复]** 无障碍：`Modal` 补 Esc 关闭、焦点陷阱、`role=dialog` 与标题关联；提示条加 `aria-live`；45 处表单标签补 `htmlFor`/`id`；记录对表格的 key 改成 `aIndex-bIndex`。
 - **[仅修复]** 首屏主题闪烁：`index.html` 内联脚本按 `localStorage` 主题先落 `.dark`，等 React 挂载再接管。
+- **[行为变化]** 记录级 `speed` 改成真机口径 `round(配速, 2) × 1000`：官方 `UploadFormatEntity.setSpeed` 先把配速留两位小数再乘 1000，所以线上报文的 `speed` 恒为 10 的整数倍（配速 6.736 → `6740`）。之前直接 `(配速 × 1000).round()` 会发 `6736` 这类尾数，与官方报文可区分，也与服务端两位小数的 `avg_speed` 对不上。
 
 ### 文档
 
 - **[仅文档]** 步频公式与代码对齐为 `65.4 + 37.4 × v(m/s)`（原文还写着老常数 34.4/44.5）；`appVersion` 默认值改回 `7.4.20`（真机实测口径）；`CONTRIBUTING` 的测试命令改成 `cargo test --workspace`（`--lib` 跑不到集成测试）。
+- **[仅文档]** 补 7.4.30 脱壳核对结论：47 字段与 7.4.21 逐项一致、盐与两种排序未变、`segmentJson` 仍恒清空；记录 `useMobilityTools` 判定因整数除法 `i3 / size()` 近乎失效、`is131017()` 实为比较 `131072`。
 - **[仅文档]** `android.yml` 改用仓库根 `rust-toolchain.toml` 钉的工具链，并解释台账权限、控制台来源判据两条安全口径。
 
 ## [0.2.2] - 2026-12-15

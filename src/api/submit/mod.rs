@@ -886,6 +886,24 @@ mod tests {
     }
 
     #[test]
+    fn speed_is_rounded_to_two_decimals_like_device() {
+        // 真机 setSpeed：(long)(round2(配速) * 1000)
+        // 1007m / 407s → 配速 6.7360… → 6.74 → 6740（不是 6736）
+        assert_eq!(speed_field(1007.0, 407), 6740);
+        // 非整齐配速下，末位恒为 0 —— 这是官方客户端的可辨特征
+        for (dis, t) in [
+            (2000.0, 720),
+            (1007.0, 407),
+            (5000.0, 1801),
+            (1234.5, 399),
+            (3000.0, 1111),
+        ] {
+            let v = speed_field(dis, t);
+            assert_eq!(v % 10, 0, "{dis}m/{t}s 的 speed 应为 {v}，末位必须是 0");
+        }
+    }
+
+    #[test]
     fn payload_has_all_required_fields() {
         let sim = test_sim(&params(), &points());
         let sub = build(&params(), &points(), &[], &sim).unwrap();
