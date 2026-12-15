@@ -111,14 +111,31 @@ pub fn presets_path_in(dir: &Path) -> PathBuf {
     dir.join("presets.json")
 }
 
-/// 从指定数据目录读预设。文件不存在 = 空列表；内容坏了也按空列表处理，
-/// 让控制台还能打开（下一次保存会覆盖掉坏文件）。
+/// 从指定数据目录读预设。文件不存在 = 空列表；内容坏了留档后也按空列表处理，
+/// 让控制台还能打开——但坏文件先改名成 `presets.json.corrupt-<毫秒>`，
+/// 不会被下一次保存直接覆盖。
 #[must_use]
 pub fn load_in(dir: &Path) -> Vec<RoutePreset> {
-    let Ok(raw) = std::fs::read_to_string(presets_path_in(dir)) else {
-        return Vec::new();
+    let path = presets_path_in(dir);
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            eprintln!("! [presets] 读取预设失败: {e}；文件保持原样，未改动");
+            return Vec::new();
+        }
     };
-    serde_json::from_str::<Vec<RoutePreset>>(&raw).unwrap_or_default()
+    match serde_json::from_str::<Vec<RoutePreset>>(&raw) {
+        Ok(list) => list,
+        Err(e) => {
+            let kept = crate::api::session::quarantine_bad_file(&path);
+            eprintln!(
+                "! [presets] 预设解析失败: {e}{}",
+                kept.map_or_else(String::new, |k| format!("；原文件已留档为 {}", k.display()))
+            );
+            Vec::new()
+        }
+    }
 }
 
 /// 读全部预设（生产路径）。

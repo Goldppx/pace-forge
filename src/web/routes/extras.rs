@@ -406,7 +406,11 @@ pub(crate) fn handle_ai_submit(
         c.clone()
     };
 
-    match ai::upload(&client, sport_id, mode, at_ms) {
+    // 和跑步提交共用闸门：AI 成绩也是服务端入账，不该和跑单并发。
+    let outcome = crate::web::schedule::with_submit_gate(&state, || {
+        ai::upload(&client, sport_id, mode, at_ms)
+    });
+    match outcome {
         Ok(resp) => json_ok(request, resp),
         Err(e) => json_err_kind(request, &e),
     }

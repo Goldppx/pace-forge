@@ -528,12 +528,16 @@ pub(crate) fn handle_batch(
         let l2 = std::rc::Rc::clone(&logs);
         let mut log = move |s: &str| l2.borrow_mut().push(s.to_string());
 
-        let outcome = if dry {
-            crate::api::flow::dry_run(&client, &p, &mut log)
-        } else {
-            let mut confirm = |_o: &crate::api::flow::RunOutcome| true;
-            crate::api::flow::run_full(&client, &p, &mut log, &mut confirm)
-        };
+        // 每个账号各自拿一次闸门（不是整批持锁）：批量和手动提交互斥，
+        // 账号之间的间隔照旧释放锁。
+        let outcome = crate::web::schedule::with_submit_gate(&state, || {
+            if dry {
+                crate::api::flow::dry_run(&client, &p, &mut log)
+            } else {
+                let mut confirm = |_o: &crate::api::flow::RunOutcome| true;
+                crate::api::flow::run_full(&client, &p, &mut log, &mut confirm)
+            }
+        });
         drop(log);
 
         match outcome {

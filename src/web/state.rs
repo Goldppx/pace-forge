@@ -467,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_session_is_preserved_and_does_not_prevent_logout() {
+    fn malformed_session_is_quarantined_and_does_not_prevent_logout() {
         let (temp, mut state) = fixture("web-logout-corrupt-session");
         let dir = temp.data();
         let path = dir.join("session.json");
@@ -477,7 +477,16 @@ mod tests {
             .end_account_session(&dir, "first", AccountSessionAction::Logout)
             .unwrap();
 
-        assert_eq!(std::fs::read(path).unwrap(), b"\xffmalformed");
+        // 坏会话不再原地留着（下一次保存会覆盖掉内容），改成改名留档。
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("session.json.corrupt-"))
+            .collect();
+        assert_eq!(kept.len(), 1, "坏会话要留档: {kept:?}");
+        assert_eq!(std::fs::read(dir.join(&kept[0])).unwrap(), b"\xffmalformed");
+        assert!(!path.exists(), "坏文件不该继续占着原位等被覆盖");
         assert!(!restore_account_book(&dir).get("first").unwrap().logged_in());
     }
 

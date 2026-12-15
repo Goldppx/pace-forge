@@ -1137,9 +1137,24 @@ fn save_state_in(state: &ScheduleState) -> Result<(), Error> {
 /// 串行提交的闸门。调度器与「立即执行」都先拿它再调 [`execute_plan`]。
 ///
 /// `execute_plan` 自己不加锁：std 的互斥量不可重入，重复加锁会把调用线程挂住。
-fn submit_gate(state: &Shared) -> Arc<Mutex<()>> {
+pub(crate) fn submit_gate(state: &Shared) -> Arc<Mutex<()>> {
     let st = crate::web::state::lock_state(state);
     Arc::clone(&st.schedule.gate)
+}
+
+/// 在提交闸门内跑一段提交逻辑。
+///
+/// 网页手动跑、批量跑、AI 成绩提交三条入口都要过它：以前只有调度器拿锁，
+/// 两个 Guard 各自过「没在跑」检查就能并发两场，提交入账重复。
+///
+/// **不要**在已经持锁的路径里再调（比如 `execute_plan` 内部），std 互斥量
+/// 不可重入会把自己挂死。
+pub(crate) fn with_submit_gate<T>(state: &Shared, f: impl FnOnce() -> T) -> T {
+    let gate = submit_gate(state);
+    let _guard = gate
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f()
 }
 
 /// 执行一条计划：幂等检查 → 采样 → 提交 → 写状态。

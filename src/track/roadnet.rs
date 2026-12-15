@@ -512,7 +512,7 @@ pub(crate) fn save_local_blockers_in(
         .map_err(|e| ErrorKind::client(format!("写文件失败: {e}")))
 }
 
-fn blockers_path_in(base: &std::path::Path) -> std::path::PathBuf {
+pub(crate) fn blockers_path_in(base: &std::path::Path) -> std::path::PathBuf {
     crate::api::session::data_dir_in(base).join("blockers.json")
 }
 

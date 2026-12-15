@@ -779,7 +779,9 @@ pub(crate) fn handle_run(
     body: &Value,
 ) -> Result<(), Error> {
     let f = PlanForm::parse(body);
-    match run_once(&state, &f) {
+    // 拿提交闸门再跑：调度器与网页手动提交共用一把锁，避免两场并发重复入账。
+    let outcome = crate::web::schedule::with_submit_gate(&state, || run_once(&state, &f));
+    match outcome {
         Ok(data) => json_ok(request, data),
         Err(e) => e.into_response(request),
     }

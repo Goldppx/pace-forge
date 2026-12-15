@@ -1674,6 +1674,9 @@ fn do_backup(rest: &[String]) {
                     if r.accounts > 0 {
                         println!("账号密码已用本机密钥重新加密，可以直接登录。");
                     }
+                    if let Some(snap) = &r.snapshot {
+                        println!("导入前状态已快照到 {snap}，需要回退就把它拷回去。");
+                    }
                 }
                 Err(e) => {
                     eprintln!("导入失败: {}", e.message());

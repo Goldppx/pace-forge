@@ -67,6 +67,7 @@ pub(crate) fn handle_backup_import(request: tiny_http::Request, body: &Value) ->
                 "restoredModels": r.device_models,
                 "restoredBlockers": r.blockers,
                 "restoredPresets": r.presets,
+                "snapshot": r.snapshot,
             }),
         ),
         Err(e) => json_err_kind(request, &e),

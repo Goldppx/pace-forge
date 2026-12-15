@@ -210,29 +210,35 @@ fn parse_steo_range(rule: &Value) -> Option<(i64, i64)> {
 
 /// 从规则里取配速区间，统一换算成「分/公里」。
 ///
-/// 单位有三种可能：分/公里（常见，2~20）、秒/公里（120~1200）、m/s（1~10）。
-/// 按数值量级判定，避免把 6.0 分/km 当成 6 m/s 用。
+/// 单位按**协议事实**定，不靠数值量级猜：服务端下发的 `speedTop=2.0 /
+/// speedBottom=10.0` 与「2~10 分/公里」对得上，记录级 `speed = 配速 × 1000`
+/// 也由此反推确认（见 `docs/技术原理与协议说明.md`），所以这里默认就是分/公里。
+///
+/// 以前是三分支猜法（`<25` 分/km、`<1500` 秒/km、更大当 m/s）：分/公里与 m/s
+/// 在 2.5~8 这个区间本来就不可能靠单值区分，3.0 m/s（5:33/km）会被当成
+/// 3.0 分/km（3:00/km），采样的上下界、PACE_OUT 判定全跟着错。
+///
+/// 唯一保留的兜底是「值都 > 60 当秒/公里」（60 分/km 是 1 km/h，真机不会
+/// 这么慢）。m/s 形态故意不猜：0.5~10 m/s 与 2~60 分/km 在 2~10 区间完全
+/// 重叠，任何按量级判定的写法都会把正常配速算错，宁可按协议当分/公里。
 fn parse_pace_range(rule: &Value) -> Option<(f64, f64)> {
-    let top = rule.get("speedTop").and_then(num_of);
-    let bottom = rule.get("speedBottom").and_then(num_of);
-    let (a, b) = (top?, bottom?);
-    if a <= 0.0 || b <= 0.0 {
+    let top = rule.get("speedTop").and_then(num_of)?;
+    let bottom = rule.get("speedBottom").and_then(num_of)?;
+    if top <= 0.0 || bottom <= 0.0 {
         return None;
     }
-    let to_min_per_km = |v: f64| -> f64 {
-        if v < 25.0 {
-            // 分/公里 或 m/s：4.0 分/km ≈ 4.17 m/s，两者数量级接近，
-            // 但配速不会低于 2 分/km（=30 km/h），所以 <25 一律当分/公里
-            v
-        } else if v < 1500.0 {
-            // 秒/公里
-            v / 60.0
-        } else {
-            // m/s → 分/公里
-            1000.0 / v / 60.0
-        }
+    let (lo, hi) = if top <= bottom {
+        (top, bottom)
+    } else {
+        (bottom, top)
     };
-    Some((to_min_per_km(a), to_min_per_km(b)))
+    let (lo, hi) = if lo > 60.0 {
+        // 秒/公里
+        (lo / 60.0, hi / 60.0)
+    } else {
+        (lo, hi)
+    };
+    Some((lo, hi))
 }
 
 fn num_of(v: &Value) -> Option<f64> {
@@ -705,9 +711,27 @@ mod tests {
     }
 
     #[test]
-    fn accepts_string_numbers() {
+    fn parses_string_numbers() {
         let r = parse_pace_range(&rule(serde_json::json!("4.5"), serde_json::json!("9.0")));
         assert_eq!(r, Some((4.5, 9.0)));
+    }
+
+    /// 协议事实是分/公里，所以 3.0 就是 3:00/km，**不能**当 3 m/s 反算。
+    ///
+    /// 这条钉住的是「不再靠量级猜单位」：旧实现里 3.0 落在 `<25` 分支，
+    /// 虽然结果碰巧对，但同一套猜法把 3.0 m/s 的输入也算成 3.0 分/km；
+    /// 现在只有「全部 <1」或「全部 >60」才换单位。
+    #[test]
+    fn small_values_stay_minutes_per_km() {
+        assert_eq!(
+            parse_pace_range(&rule(serde_json::json!(3.0), serde_json::json!(10.0))),
+            Some((3.0, 10.0))
+        );
+        // 上下界写反也能认
+        assert_eq!(
+            parse_pace_range(&rule(serde_json::json!(10.0), serde_json::json!(3.0))),
+            Some((3.0, 10.0))
+        );
     }
 
     #[test]

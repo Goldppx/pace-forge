@@ -426,8 +426,14 @@ pub(crate) fn load_in(base: &Path) -> Book {
 /// 直接给数据目录（不再追加 `.pace-forge`）。`PACE_FORGE_DATA_DIR` 走这条。
 pub(crate) fn load_in_dir(dir: &Path) -> Book {
     let p = dir.join("accounts.json");
-    let Ok(text) = std::fs::read_to_string(&p) else {
-        return Book::default();
+    let text = match std::fs::read_to_string(&p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Book::default(),
+        Err(e) => {
+            // 权限拒绝、路径被占之类：不能当空库继续，否则下一次保存会覆盖原文件。
+            eprintln!("! [accounts] 读取账号库失败: {e}；文件保持原样，未改动");
+            return Book::default();
+        }
     };
     match serde_json::from_str::<Book>(&text) {
         Ok(b) => {
@@ -442,7 +448,11 @@ pub(crate) fn load_in_dir(dir: &Path) -> Book {
             b
         }
         Err(e) => {
-            eprintln!("账号库解析失败（已忽略）: {e}");
+            let kept = crate::api::session::quarantine_bad_file(&p);
+            eprintln!(
+                "! [accounts] 账号库解析失败: {e}{}",
+                kept.map_or_else(String::new, |k| format!("；原文件已留档为 {}", k.display()))
+            );
             Book::default()
         }
     }

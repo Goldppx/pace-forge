@@ -119,6 +119,8 @@ pub struct ImportReport {
     pub blockers: usize,
     /// 恢复的路线预设条数。
     pub presets: usize,
+    /// 导入前快照目录（可回滚到导入前状态）。
+    pub snapshot: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -379,7 +381,132 @@ fn sanitize_proxy(raw: &str) -> String {
 ///
 /// 顺序有讲究：设备号必须最先落盘，后面的重建客户端才会带着**旧设备**去连，
 /// 否则导入后又是一个新设备，等于白导。
+///
+/// 落盘前先把会被改写的文件快照到 `<数据目录>/import-snapshot-<毫秒>/`：
+/// 五步里任何一步失败就按快照回滚，避免留下「账号换了一半、禁区还是旧的」
+/// 这种半份状态。禁区不再无视 `overwrite` 直接整份替换——`overwrite` 为假时
+/// 与本地合并去重，为真时才替换（此时同样有快照兜底）。
 fn apply(
+    base: &Path,
+    dir: &Path,
+    payload: &BackupPayload,
+    overwrite: bool,
+) -> Result<ImportReport, Error> {
+    let snapshot = snapshot_before_import(base, dir, payload)?;
+    match apply_steps(base, dir, payload, overwrite) {
+        Ok(mut report) => {
+            report.snapshot = Some(snapshot.to_string_lossy().into_owned());
+            Ok(report)
+        }
+        Err(e) => match restore_snapshot(&snapshot) {
+            Ok(()) => Err(ErrorKind::client(format!(
+                "{}（已回滚到导入前状态，快照 {}）",
+                e.message(),
+                snapshot.display()
+            ))),
+            Err(restore_err) => Err(ErrorKind::client(format!(
+                "{}；回滚也失败了（{}），导入前的文件在 {}，请手动恢复",
+                e.message(),
+                restore_err,
+                snapshot.display()
+            ))),
+        },
+    }
+}
+
+/// 快照目录名前缀。
+const SNAPSHOT_PREFIX: &str = "import-snapshot-";
+
+/// 本次导入可能改写的文件（存在的才进快照）。
+fn snapshot_targets(base: &Path, dir: &Path, payload: &BackupPayload) -> Vec<std::path::PathBuf> {
+    let mut out = vec![
+        dir.join("accounts.json"),
+        crate::track::roadnet::blockers_path_in(base),
+        crate::presets::presets_path_in(dir),
+    ];
+    for scope in payload
+        .device_ids
+        .keys()
+        .chain(payload.device_models.keys())
+    {
+        out.push(client::device_id_path_in(base, scope));
+        out.push(client::device_model_path_in(base, scope));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// 把 [`snapshot_targets`] 里存在的文件拷进快照目录，并写一份清单
+/// （清单记「快照内文件名 → 原始绝对路径」，回滚照它拷回去；导入前不存在
+/// 的路径也记一条 `existed: false`，回滚时删掉——否则新写出来的文件会残留）。
+fn snapshot_before_import(
+    base: &Path,
+    dir: &Path,
+    payload: &BackupPayload,
+) -> Result<std::path::PathBuf, Error> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let snapshot = dir.join(format!("{SNAPSHOT_PREFIX}{stamp}"));
+    std::fs::create_dir_all(&snapshot)
+        .map_err(|e| ErrorKind::client(format!("建快照目录失败: {e}")))?;
+    let mut manifest = Vec::new();
+    for (i, path) in snapshot_targets(base, dir, payload).iter().enumerate() {
+        let existed = path.is_file();
+        let name = format!("{i:02}");
+        if existed {
+            std::fs::copy(path, snapshot.join(&name))
+                .map_err(|e| ErrorKind::client(format!("快照 {} 失败: {e}", path.display())))?;
+        }
+        manifest.push(serde_json::json!({
+            "file": name,
+            "path": path.to_string_lossy(),
+            "existed": existed,
+        }));
+    }
+    std::fs::write(
+        snapshot.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest)
+            .map_err(|e| ErrorKind::client(format!("写快照清单失败: {e}")))?,
+    )
+    .map_err(|e| ErrorKind::client(format!("写快照清单失败: {e}")))?;
+    Ok(snapshot)
+}
+
+/// 按快照清单把文件拷回原位；导入前不存在的路径删掉。
+fn restore_snapshot(snapshot: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(snapshot.join("manifest.json"))
+        .map_err(|e| format!("读快照清单失败: {e}"))?;
+    let list: Vec<serde_json::Value> =
+        serde_json::from_str(&text).map_err(|e| format!("快照清单损坏: {e}"))?;
+    for item in list {
+        let Some(path) = item.get("path").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let existed = item
+            .get("existed")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        if !existed {
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                // 没写成功就是本来就不存在，正常。
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("删除 {path} 失败: {e}")),
+            }
+            continue;
+        }
+        let Some(name) = item.get("file").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        std::fs::copy(snapshot.join(name), path).map_err(|e| format!("恢复 {path} 失败: {e}"))?;
+    }
+    Ok(())
+}
+
+/// [`apply`] 的实际落盘步骤：任一步失败由调用方按快照回滚。
+fn apply_steps(
     base: &Path,
     dir: &Path,
     payload: &BackupPayload,
@@ -424,8 +551,19 @@ fn apply(
     }
     accounts::save_in_dir(dir, &book)?;
 
-    if !payload.blockers.is_empty() {
+    if overwrite {
+        // 覆盖模式：以包内禁区为准，空包就清空（快照可回滚）。
         crate::track::roadnet::save_local_blockers_in(base, &payload.blockers)?;
+        report.blockers = payload.blockers.len();
+    } else if !payload.blockers.is_empty() {
+        // 合并模式：同形状去重后追加，绝不丢本地手绘的那几块。
+        let mut polys = crate::track::roadnet::load_local_blockers_in(base);
+        for p in &payload.blockers {
+            if !polys.iter().any(|q| q == p) {
+                polys.push(p.clone());
+            }
+        }
+        crate::track::roadnet::save_local_blockers_in(base, &polys)?;
         report.blockers = payload.blockers.len();
     }
     if !payload.presets.is_empty() {
@@ -651,6 +789,89 @@ mod tests {
         assert_eq!(
             client::device_model_in(dst.home(), "13800000000").as_deref(),
             Some("PHK110")
+        );
+    }
+
+    /// 合并模式不碰本地手绘禁区，导入的那几块追加在后面。
+    #[test]
+    fn import_merges_blockers_without_overwrite() {
+        let dir = TestDir::new("backup-merge");
+        let home = dir.home();
+        let data = crate::api::session::data_dir_in(home);
+        let local: Vec<Vec<(f64, f64)>> = vec![vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]];
+        crate::track::roadnet::save_local_blockers_in(home, &local).unwrap();
+
+        let mut payload = payload();
+        payload.device_ids.clear();
+        payload.device_models.clear();
+        payload.accounts.clear();
+        payload.presets.clear();
+        payload.blockers = vec![vec![(5.0, 5.0), (6.0, 5.0), (6.0, 6.0)]];
+
+        let report = apply(home, &data, &payload, false).unwrap();
+        assert_eq!(report.blockers, 1);
+        assert!(report.snapshot.is_some(), "导入必须留快照");
+        let merged = crate::track::roadnet::load_local_blockers_in(home);
+        assert_eq!(merged.len(), 2, "本地禁区不能被顶掉: {merged:?}");
+        assert!(merged.contains(&local[0]));
+        assert!(merged.contains(&payload.blockers[0]));
+    }
+
+    /// 覆盖模式以包内为准；包内为空就清空（快照留着能回滚）。
+    #[test]
+    fn import_overwrite_replaces_blockers() {
+        let dir = TestDir::new("backup-overwrite");
+        let home = dir.home();
+        let data = crate::api::session::data_dir_in(home);
+        let local: Vec<Vec<(f64, f64)>> = vec![vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]];
+        crate::track::roadnet::save_local_blockers_in(home, &local).unwrap();
+
+        let mut payload = payload();
+        payload.device_ids.clear();
+        payload.device_models.clear();
+        payload.accounts.clear();
+        payload.presets.clear();
+        payload.blockers = vec![vec![(9.0, 9.0), (10.0, 9.0), (10.0, 10.0)]];
+
+        apply(home, &data, &payload, true).unwrap();
+        let after = crate::track::roadnet::load_local_blockers_in(home);
+        assert_eq!(after, payload.blockers);
+
+        // 包内为空 → 清空
+        payload.blockers.clear();
+        apply(home, &data, &payload, true).unwrap();
+        assert_eq!(
+            crate::track::roadnet::load_local_blockers_in(home),
+            Vec::<Vec<(f64, f64)>>::new()
+        );
+    }
+
+    /// 中途失败要回滚：已写进去的设备号文件必须被删掉。
+    #[test]
+    fn failed_import_rolls_back() {
+        let dir = TestDir::new("backup-rollback");
+        let home = dir.home();
+        let data = crate::api::session::data_dir_in(home);
+
+        let mut payload = payload();
+        payload.accounts.clear();
+        payload.presets.clear();
+        payload.blockers.clear();
+        payload.device_models.clear();
+        // 一个合法、一个非法：合法那个会先落盘，非法那个触发失败。
+        payload.device_ids.clear();
+        payload
+            .device_ids
+            .insert(String::new(), "0123456789abcdef0123456789abcdef".into());
+        payload
+            .device_ids
+            .insert("zzz".into(), "not-a-device-id".into());
+
+        let err = apply(home, &data, &payload, true).unwrap_err();
+        assert!(err.message().contains("回滚"), "{}", err.message());
+        assert!(
+            !client::device_id_path_in(home, "").exists(),
+            "导入前不存在的设备号文件，回滚后不该残留"
         );
     }
 

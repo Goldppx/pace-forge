@@ -410,7 +410,19 @@ pub fn dry_run(client: &Client, p: &RunParams, log: &mut Log) -> Result<RunOutco
         Some(t) => {
             use rand::RngExt;
             let mut r = rand::rng();
-            rerun_start_ms(t, skew) + r.random_range(0..4_000i64)
+            let wanted = rerun_start_ms(t, skew) + r.random_range(0..4_000i64);
+            // 上界钳制：补跑时刻加时长越过服务器现在，服务端按
+            // 「开始 + 时长 ≤ 现在」直接驳回，且失败计入错误次数。
+            // 以前只校了下界（72 小时），上界靠调用方自觉，`startAtMs` 直接
+            // 传未来时刻时必然踩。这里统一压到 `latest_start_ms` 以内。
+            let clamped = crate::api::start_time::clamp(wanted, server_now, p.duration_sec);
+            if clamped.clamped {
+                log(&format!(
+                    "! [clock] 补跑时刻太靠近现在，已提前 {:.0} 秒（否则结束时间落在服务器未来，必被驳回）",
+                    (wanted - clamped.ms) as f64 / 1000.0
+                ));
+            }
+            clamped.ms
         }
         // 「现在跑」= 补一条**刚跑完**的记录，不是「从现在开始跑」。
         //

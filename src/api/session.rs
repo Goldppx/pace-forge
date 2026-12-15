@@ -220,6 +220,19 @@ fn temp_sibling(path: &Path) -> std::path::PathBuf {
     p
 }
 
+/// 把读不懂的文件改名留档：`x.json` → `x.json.corrupt-<毫秒>`。
+///
+/// 坏文件原地不动的话，下一次保存就把它 rename 覆盖掉，内容再也回不来。
+/// 改名留档既让程序继续能跑，也把原内容留给排查。
+pub(crate) fn quarantine_bad_file(path: &Path) -> Option<std::path::PathBuf> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let to = path.with_file_name(format!("{name}.corrupt-{stamp}"));
+    std::fs::rename(path, &to).ok().map(|()| to)
+}
+
 fn read_json_below<T: serde::de::DeserializeOwned>(
     dir: &Path,
     name: &str,
@@ -235,8 +248,18 @@ fn read_json_below<T: serde::de::DeserializeOwned>(
             )));
         }
     };
-    // 损坏的会话无法恢复。保留原文件，不因此阻止退出账号。
-    Ok(serde_json::from_slice(&bytes).ok())
+    // 损坏的会话无法恢复，但原文件要留档：否则下一次保存直接覆盖。
+    match serde_json::from_slice::<T>(&bytes) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) => {
+            let kept = quarantine_bad_file(&path);
+            eprintln!(
+                "! [session] {name} 解析失败: {e}{}",
+                kept.map_or_else(String::new, |k| format!("；原文件已留档为 {}", k.display()))
+            );
+            Ok(None)
+        }
+    }
 }
 
 fn write_json_below<T: Serialize>(dir: &Path, name: &str, value: &T) -> Result<(), Error> {
@@ -254,10 +277,14 @@ pub fn load_session() -> Session {
 
 /// 同上，但数据目录由调用方指定（测试注入隔离目录用）。
 pub(crate) fn load_session_below(dir: &Path) -> Session {
-    read_json_below(dir, "session.json")
-        .ok()
-        .flatten()
-        .unwrap_or_default()
+    match read_json_below(dir, "session.json") {
+        Ok(v) => v.unwrap_or_default(),
+        Err(e) => {
+            // 读不到（权限、路径不对）不能静默当空会话：那等于把登录态抹了。
+            eprintln!("! [session] 读会话失败: {e}；按未登录处理，原文件未改动");
+            Session::default()
+        }
+    }
 }
 
 /// 写入会话（登录成功后立即调用）。
