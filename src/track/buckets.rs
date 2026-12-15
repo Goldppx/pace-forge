@@ -445,20 +445,20 @@ mod tests {
         }
     }
 
-    /// 真机 `speed_json[i].queueNum`（55 个桶，rrid 1328288734）：
-    /// 前 8 个桶 0，之后**每 2 个桶 +1** 到 24。整段写在这里逐元素比 ——
-    /// 旧断言只断 `sp[0]==0` / `sp.last()==24`，中间 22/55 的偏移全部漏过
-    /// （`docs/audit/AUDIT-round.md` A5）。
-    const REAL_BUCKET_QUEUE: [i32; 55] = [
-        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11,
-        11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22,
-        23, 23, 24,
-    ];
+    /// 桶网格上的起步窗口只有一个采样间隔（5 秒），不足一个 10 秒桶。
+    ///
+    /// 上游曾逐元素对照一条 555 秒真机样本的桶序号（前 8 个桶 0，之后每 2 个
+    /// 桶 +1 到 24）。那个形状来自那条样本 86 秒的起步窗口；2026-12-14 的
+    /// 真机记录没有起步静默，窗口取最小值之后不再逐项对照它。
+    fn expected_queue(n: usize) -> Vec<i32> {
+        let su = bucket_startup(555);
+        (0..n).map(|i| crate::track::queue_num(i, n, su)).collect()
+    }
 
-    /// OBS 的 `state` / `queueNum`：真机速度桶前 8 个是 2、其余 0，
-    /// 步频桶恒 0；`queueNum` 起步段 0 之后每 2 个桶 +1 到 24，逐元素对拍。
+    /// OBS 的 `state` / `queueNum`：没有整桶落在起步窗口里，速度桶 `state`
+    /// 全 0，步频桶恒 0；`queueNum` 走与点位同一条分区函数。
     #[test]
-    fn obs_states_and_queue_follow_real_device() {
+    fn obs_states_and_queue_follow_partition() {
         let pts: Vec<(f64, f64, i64)> = (0..=111)
             .map(|i| (30.5 + i as f64 * 1e-5, 104.0, 1_700_000_000_000 + i * 5000))
             .collect();
@@ -468,38 +468,27 @@ mod tests {
         apply_obs_ids(&mut sp, &mut st, 1_328_288_734, start);
 
         assert_eq!(sp.len(), 55, "555 秒应有 55 个 10 秒桶");
-        let two = sp.iter().filter(|b| b.state == 2).count();
-        assert_eq!(
-            two, 8,
-            "起步段（前 80 秒）应有 8 个 state=2 的桶，实际 {two}"
-        );
+        assert_eq!(bucket_startup(555), 0, "5 秒的起步窗口不占整桶");
         assert!(
-            sp[8..].iter().all(|b| b.state == 0),
-            "起步段之后 state 应为 0"
+            sp.iter().all(|b| b.state == 0),
+            "没有整桶落在起步窗口里，速度桶 state 应全 0"
         );
         assert!(st.iter().all(|b| b.state == 0), "步频桶 state 恒 0");
-        assert_eq!(bucket_startup(555), 8, "555 秒的起步窗口落在 8 个整桶上");
 
-        // 逐元素：速度桶与步频桶都必须与真机序列完全相等
-        assert_eq!(REAL_BUCKET_QUEUE.len(), sp.len());
-        for (i, &real) in REAL_BUCKET_QUEUE.iter().enumerate() {
-            assert_eq!(
-                sp[i].queue_num, real,
-                "速度桶第 {i} 个 queueNum：真机 {real} vs {}",
-                sp[i].queue_num
-            );
-            assert_eq!(
-                st[i].queue_num, real,
-                "步频桶第 {i} 个 queueNum：真机 {real} vs {}",
-                st[i].queue_num
-            );
+        let want = expected_queue(sp.len());
+        for i in 0..sp.len() {
+            assert_eq!(sp[i].queue_num, want[i], "OBS 速度桶第 {i} 个 queueNum 错");
+            assert_eq!(st[i].queue_num, want[i], "OBS 步频桶第 {i} 个 queueNum 错");
         }
+        // 54 个桶格铺 24 档：步长 ceil(54/24)=3，走到第 19 档
+        assert_eq!(want[0], 1, "没有起步段，第一个桶就是 1 档");
+        assert_eq!(want[54], 19, "55 个桶的末档");
     }
 
     /// 提交报文里的桶（`speedPerTenSec` / `stepsPerTenSec`）走同一条分区函数：
-    /// 55 个桶必须也是 0..24 的那套台阶，而不是桶序号 0..54。
+    /// 桶序号是 0..54，`queueNum` 必须是 1..=24 的台阶。
     #[test]
-    fn submit_bucket_queue_follows_real_device() {
+    fn submit_bucket_queue_follows_partition() {
         let pts: Vec<(f64, f64, i64)> = (0..=111)
             .map(|i| (30.5 + i as f64 * 1e-5, 104.0, 1_700_000_000_000 + i * 5000))
             .collect();
@@ -508,23 +497,18 @@ mod tests {
         let mut st = step_buckets(start, 555, 670, &[1.0; 56]);
         apply_submit_ids(&mut sp, &mut st);
 
-        assert_eq!(sp.len(), REAL_BUCKET_QUEUE.len());
-        for (i, &real) in REAL_BUCKET_QUEUE.iter().enumerate() {
+        let want = expected_queue(sp.len());
+        for i in 0..sp.len() {
             assert_eq!(sp[i].id, 60000 + i as i64);
-            assert_eq!(
-                sp[i].queue_num, real,
-                "提交速度桶第 {i} 个 queueNum：真机 {real} vs {}",
-                sp[i].queue_num
-            );
-            assert_eq!(
-                st[i].queue_num, real,
-                "提交步频桶第 {i} 个 queueNum：真机 {real} vs {}",
-                st[i].queue_num
-            );
+            assert_eq!(sp[i].queue_num, want[i], "提交速度桶第 {i} 个 queueNum 错");
+            assert_eq!(st[i].queue_num, want[i], "提交步频桶第 {i} 个 queueNum 错");
         }
         // 旧实现是桶序号原样，上限会到 54 —— 只要有人改回去，这行立刻红
         let max = sp.iter().map(|b| b.queue_num).max().unwrap();
-        assert_eq!(max, 24, "全场 queueNum 上限必须是 24，不是桶序号 {max}");
+        assert!(
+            (1..=24).contains(&max),
+            "全场 queueNum 上限必须是 24 以内，不是桶序号 {max}"
+        );
     }
 
     #[test]

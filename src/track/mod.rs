@@ -87,13 +87,38 @@ pub use stadium::{
 /// 报文上的地方，差 3 秒就是差一整个 20 秒窗口的边。
 pub const STARTUP_RATIO: f64 = 0.155;
 
+/// 起步窗口的秒数上限。
+///
+/// [`STARTUP_RATIO`] 来自一条 555 秒的真机样本，86 秒是那条样本里「按下开始
+/// 之后在原地等 GPS」的时长。按比例外推时，41 分钟的跑步会得到 386 秒
+/// （6 分 26 秒）的起步窗口，App 的配速图前 6 分钟因此是空白的。
+///
+/// 2026-12-14 的真机记录（2.49 km / 24'35"）从 0:00 起就有配速，没有起步静默。
+/// 所以窗口取代码支持的最小值：一个采样间隔。`startup_point_count` 至少留
+/// 2 个点，实际窗口是前 2 个采样点（约 10 秒）。
+pub const STARTUP_MAX_SEC: i64 = 5;
+
+/// 起步窗口内的移动速度（m/s），取自 555 秒真机样本：首段 86 秒走了 18.4 m。
+pub const STARTUP_MPS: f64 = 18.4 / 86.0;
+
 /// 起步窗口的秒数（`segment_json` 首段时长、速度/步频桶的 state 分界）。
 #[must_use]
 pub fn startup_sec(total_sec: i64) -> i64 {
     if total_sec <= 20 {
         return 0;
     }
-    ((total_sec as f64 * STARTUP_RATIO).round() as i64).clamp(5, total_sec / 2)
+    let cap = (total_sec / 2).min(STARTUP_MAX_SEC);
+    ((total_sec as f64 * STARTUP_RATIO).round() as i64).clamp(5, cap)
+}
+
+/// 起步窗口的里程预算（米）。
+///
+/// 取「全程 × 起步里程比」与「[`STARTUP_MPS`] × 窗口秒数」中较小的一个。
+/// 555 秒样本上两者几乎相等（18.5 m 与 18.4 m）。窗口缩短之后如果还按
+/// 全程比例给预算，41 分钟跑步的 1.1%（约 54 m）会被塞进 5 秒里。
+#[must_use]
+pub fn startup_budget_m(total_len: f64, total_sec: i64, startup_dist_ratio: f64) -> f64 {
+    (total_len * startup_dist_ratio).min(STARTUP_MPS * startup_sec(total_sec) as f64)
 }
 
 /// **真机**起步窗口吃掉的里程占全程的比例（1.1%）。
@@ -964,13 +989,19 @@ fn apply_startup_budget(s: &mut [f64], k: usize, target_window: f64, total_len: 
     }
 }
 
-/// GPS 掉点比例：真机 113 段里有 12 段位移恰好 0。
+/// GPS 掉点比例。
 ///
-/// 真机（rrid 1328288734，114 点 / 113 段）的 `ΔtotalDis` 分布：
-/// 均值 14.90、sd 9.40、最大 31.07、`>20m` 36 段、`<5m` 28 段、**`==0` 12 段**。
-/// 那 12 段是「GPS 没动」——位移计数器冻结在原地，下一段再把里程补回来
-/// （所以真机的 `ΔtotalDis` 最大能到 31.07m）。
-pub const GPS_DROPOUT_RATIO: f64 = 12.0 / 113.0;
+/// 上游基准（rrid 1328288734，114 点 / 113 段，`evidence/obs_real_20261002.json`）：
+/// `ΔtotalDis` 的 `==0` 段有 12 段（10.6%）。那条记录的分布是均值 14.90、
+/// sd 9.40、最大 31.07、`>20m` 36 段、`<5m` 28 段。
+///
+/// fork 标定（2026-12-14 真机记录，2.49 km / 24'35"，约 298 个采样点）：
+/// App 配速图里「红线扎到底」的深刺只有 3 次，约 1% 的点。按 10.6% 掉点，
+/// 41 分钟的跑步会有 53 根深刺，真机同长度的记录里是 5 根左右。
+/// 深刺数是按配速图数出来的，不是逐点 `ΔtotalDis`，所以这里是推断值。
+///
+/// 掉点的形态是「位移计数器冻结在原地，下一段再把里程补回来」。
+pub const GPS_DROPOUT_RATIO: f64 = 0.010;
 
 /// 掉点落点与打卡点的净空（米）。
 ///
@@ -1105,17 +1136,26 @@ pub fn apply_gps_dropouts(
     if cands.is_empty() {
         return 0;
     }
-    // 伪随机地挑（真机掉点的位置没有规律），同 seed 可复现。
+    // 伪随机地挑，同 seed 可复现。
+    //
+    // 必须是真正的哈希。早先用 `i * 0x9E3779B97F4A7C15`（黄金比例常数）再乘一个
+    // 常数、取结果最小的那些 i。`i * φ mod 1` 是低差异序列（三距离定理）：
+    // 落在任意窄带里的 i 近似等间距。实测 4.91 km / 41 分钟：53 次掉点里 41 次
+    // 的间隔恰好是 6 个点（30 秒），其余是 13 / 19 / 25 个点——App 配速图上的
+    // 红刺于是成了一把等间距的梳子。
+    //
+    // 用 splitmix64 的终结混合处理 `(i, seed)`：每一位都参与雪崩，输出与 i 的
+    // 大小没有格点结构。
+    let mix = |mut z: u64| {
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let seed_mix = mix(seed ^ 0x9E37_79B9_7F4A_7C15);
     // 用哈希排序而不是 RNG 状态机：挑完就结束，不需要顺序状态。
     let mut ranked: Vec<(u64, usize)> = cands
         .iter()
-        .map(|&i| {
-            let h = (i as u64)
-                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                .wrapping_add(seed)
-                .wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            (h ^ (h >> 31), i)
-        })
+        .map(|&i| (mix((i as u64).wrapping_add(seed_mix).wrapping_mul(0x9E37_79B9_7F4A_7C15)), i))
         .collect();
     ranked.sort_unstable();
     let mut picked: Vec<usize> = Vec::new();
@@ -1309,7 +1349,12 @@ pub fn sample_by_time_with_ratio(
         // 每一轮积分之后都把起步窗口按里程预算重新分配：归一化（`scale`）
         // 是全局的，会把窗口里省下的里程按比例摊回窗口外 ⇒ 不重新分配的话，
         // 窗口弧长会随迭代一路涨回全程比例。
-        apply_startup_budget(&mut s, startup_k, total_len * startup_dist_ratio, total_len);
+        apply_startup_budget(
+            &mut s,
+            startup_k,
+            startup_budget_m(total_len, total_sec as i64, startup_dist_ratio),
+            total_len,
+        );
     }
 
     // 单步位移封顶：收敛迭代按比例拉伸网格，顶在规则上限的那批点会被再
@@ -2219,7 +2264,7 @@ mod tests {
         let mut pts = Vec::new();
         for i in 0..=180 {
             if i > 0 {
-                distance_m += if i < 28 {
+                distance_m += if i == 1 {
                     1.0
                 } else if i % 2 == 0 {
                     5.0
@@ -2281,10 +2326,18 @@ mod tests {
             );
             assert!(w >= 5 && w <= total / 2, "窗口越界: {w}");
         }
-        // 按 15.5% 外推的实际取值，锁住当前口径；改口径时这条会先红
-        assert_eq!(startup_sec(555), 86);
-        assert_eq!(startup_sec(1200), 186);
-        assert_eq!(startup_sec(1800), 279);
+        // 窗口取最小值 [`STARTUP_MAX_SEC`]（一个采样间隔），不再按总时长外推
+        for total in [555i64, 1200, 1800, 2488] {
+            assert_eq!(startup_sec(total), STARTUP_MAX_SEC, "总时长 {total}s");
+        }
+        // 41 分钟的跑步：改口径前是 386 秒
+        assert_eq!(startup_sec(2488), 5);
+        // 里程预算按窗口时长算，不再按全程比例：555 秒样本与 41 分钟跑步
+        // 的窗口同为 5 秒，预算都是 18.4/86 × 5 ≈ 1.07 m
+        for (len, sec) in [(1683.83f64, 555i64), (4910.0, 2488)] {
+            let budget = startup_budget_m(len, sec, REAL_DEVICE_STARTUP_DIST_RATIO);
+            assert!((budget - 1.07).abs() < 0.02, "{sec} 秒的起步预算 {budget:.2}m");
+        }
     }
 
     /// 同一张诊断表的扩展版（issue #4 第 3 问）：除了窗口时长和零速度点数，
@@ -2300,7 +2353,11 @@ mod tests {
             let w = startup_sec(total);
             let pts = (0..=total).step_by(5).filter(|t| *t < w).count();
             let total_m = total as f64 / REF_PACE_SEC_PER_KM * 1000.0;
-            let startup_m = total_m * crate::config::global().run.startup_dist_ratio;
+            let startup_m = startup_budget_m(
+                total_m,
+                total,
+                crate::config::global().run.startup_dist_ratio,
+            );
             // 首段配速：窗口秒数 ÷ 窗口里程（分/公里）
             let first_pace_min = (w as f64 / 60.0) / (startup_m / 1000.0);
             // 出窗后的正常配速：剩余秒数 ÷ 剩余里程
@@ -3132,14 +3189,14 @@ mod tests {
             segs.last().unwrap()["endTime"].as_i64().unwrap(),
             START_MS + dur * 1000
         );
-        // ④ 首段时长 ≈ 15.5% 总时长（±2s）
+        // ④ 首段时长 = 起步窗口（一个采样间隔，5 秒 ±2s）
         let dur_of = |s: &serde_json::Value| {
             (s["endTime"].as_i64().unwrap() - s["startTime"].as_i64().unwrap()) / 1000
         };
-        let want_first = (dur as f64 * 0.155) as i64;
+        let want_first = startup_sec(dur);
         assert!(
             (dur_of(&segs[0]) - want_first).abs() <= 2,
-            "首段时长 {}s 与 15.5% 的 {want_first}s 差超过 2 秒",
+            "首段时长 {}s 与起步窗口的 {want_first}s 差超过 2 秒",
             dur_of(&segs[0])
         );
         // ⑤ 首段里程上界 5%（真机 1.1%，理由见 `submit` 同名断言：
@@ -3393,17 +3450,17 @@ mod tests {
             }
         }
         println!(
-            "[掉点] {} 段里 {zeros} 段位移恰好 0（{:.1}%，真机 10.6%）；补段 {:?}；其余最大 {:.2}m",
+            "[掉点] {} 段里 {zeros} 段位移恰好 0（{:.1}%，标定 1.0%）；补段 {:?}；其余最大 {:.2}m",
             d.len(),
             ratio * 100.0,
             catchups,
             others.iter().copied().fold(0.0f64, f64::max)
         );
-        assert!(zeros >= 3, "没有掉点：{zeros}");
-        // 候选筛选（离打卡点太近、补段超长）会砍掉一些 ⇒ 按区间守。
+        // 113 段 × 1% ≈ 1 段；候选筛选（离打卡点太近、补段超长）可能把它砍掉。
+        assert!(zeros <= 3, "掉点过多：{zeros}");
         assert!(
-            (0.05..=0.16).contains(&ratio),
-            "掉点比例 {ratio:.3} 偏离真机 0.106"
+            ratio <= GPS_DROPOUT_RATIO * 3.0,
+            "掉点比例 {ratio:.3} 偏离标定 {GPS_DROPOUT_RATIO:.3}"
         );
         // 补回来的那一段 ≤ 30m（掉点自己定的上限，比真机 p99 30.6m 还严）。
         assert!(
@@ -3477,10 +3534,10 @@ mod tests {
             1,
             "4 秒间隔应有 1 个（真机 1，收尾），实际 {h:?}"
         );
-        // 起步窗口 18 个点（真机 19，差的正是那个发不出去的重复 0）
+        // 起步窗口是最小的 2 个采样点
         assert_eq!(
             startup_point_count(&t, START_MS_SAMPLE_RATE_TESTS, 555),
-            18,
+            2,
             "起步窗口应为 18 点（真机 19，含重复 0）"
         );
     }
@@ -3597,32 +3654,22 @@ mod tests {
         let n = track.len();
         let times: Vec<i64> = track.iter().map(|p| p.time_ms).collect();
         let su = startup_point_count(&times, START_MS_SAMPLE_RATE_TESTS, 555);
-        assert_eq!(
-            (n, su),
-            (113, 18),
-            "点数/起步点数必须先对上 5 秒网格（真机 114/19 含重复 0）"
-        );
+        assert_eq!((n, su), (113, 2), "113 个点 / 最小的 2 点起步窗口");
         let ours: Vec<i32> = (0..n).map(|i| queue_num(i, n, su)).collect();
-        let real = &super::tests::REAL_POINT_QUEUE;
-        // 真机第 0、1 点时间戳相同（都是 0 秒），我们是 0 秒 / 3 秒，
-        // 所以下标要错一位对。
-        let diffs: Vec<(usize, i32, i32)> = (0..n)
-            .filter_map(|i| real.get(i + 1).map(|r| (i, *r, ours[i])))
-            .filter(|&(_, r, o)| r != o)
-            .collect();
-        assert!(
-            diffs.len() <= 3 && diffs.iter().all(|(i, _, _)| *i > 100),
-            "只允许尾部少量余数差（等宽网格表达不了），实际 {diffs:?}"
-        );
-        // 起步段全 0、之后每 4 点 +1：真机形状
+        // 起步窗口只有 2 个点，所以序号不再逐项对照那条 555 秒样本
+        // （样本是 19 个 0 起步、之后每 4 点 +1）。这里守的是分区本身的形状：
+        // 起步段全 0，之后每 `ceil((n-1-su)/24)` 个点 +1，封顶不超过 24。
         assert!(ours[..su].iter().all(|v| *v == 0), "起步段必须全 0");
         let changes: Vec<usize> = (1..n).filter(|&i| ours[i] != ours[i - 1]).collect();
         assert_eq!(changes.first(), Some(&su), "第一档必须从第 {su} 点起");
+        let step = (n - 1 - su).div_ceil(24);
+        assert!(step > 0);
         assert!(
-            changes.windows(2).take(20).all(|w| w[1] - w[0] == 4),
-            "起步之后必须每 4 点 +1：{changes:?}"
+            changes.windows(2).take(20).all(|w| w[1] - w[0] == step),
+            "起步之后必须每 {step} 点 +1：{changes:?}"
         );
-        assert_eq!(*ours.last().unwrap(), 24, "末点封在 24 档");
+        let last = *ours.last().unwrap();
+        assert!((1..=24).contains(&last), "末点档位 {last} 应落在 1..=24");
     }
 
     /// 起步压平只动「窗口内那一段」，窗口外的点距比例（速度信息）必须保住。
@@ -3644,7 +3691,7 @@ mod tests {
             &[],
         );
         let k = startup_point_count(&times, START_MS_SAMPLE_RATE_TESTS, 555);
-        assert_eq!(k, 18);
+        assert_eq!(k, 2);
         let d_before: Vec<f64> = raw
             .windows(2)
             .map(|w| geo::distance((w[0].lat, w[0].lon), (w[1].lat, w[1].lon)))
@@ -3727,18 +3774,20 @@ mod tests {
         );
     }
 
-    /// **起步里程预算**决定起步段的点挤不挤 —— 预算越大，每点间距越大。
+    /// 起步里程预算按**窗口时长**算，不再随 `startup_dist_ratio` 变化。
     ///
-    /// 这条守的是「起步点团」这件事的因果关系，不是某个具体数字：
-    /// 真机基准 1.1% 下，555 秒 / 1684 米的跑，起步窗口 18 个点全落在
-    /// 约 18 米内（每点约 1.0 米）；预算放到 3% 就是每点约 2.6 米。
+    /// 起步窗口缩到 2 个采样点之后，全程比例给的预算（1.1% 在 41 分钟的跑步里
+    /// 约 54 m）会被塞进 5 秒里，所以 [`startup_budget_m`] 取它与
+    /// 「[`STARTUP_MPS`] × 窗口秒数」中较小的一个。这条测试守住两件事：
     ///
-    /// 同时守住两件事：
-    /// 1. 预算单调 ⇒ 每点间距单调（调这个旋钮确实管用）；
+    /// 1. 预算不再随配置比例变化（1.1% / 3% / 6% 给出相同的起步点距）；
     /// 2. **窗口外的点距不受影响**（预算只动起步窗口，窗口外的速度起伏
-    ///    必须原样保住）—— 否则这个旋钮会变成「整条轨迹都变形」。
+    ///    必须原样保住）。
+    ///
+    /// 早先这条测试断言「预算越大每点间距越大」，窗口按 15.5% 外推的年代
+    /// 成立；现在比例旋钮对起步段已经不起作用。
     #[test]
-    fn startup_budget_controls_how_crowded_the_startup_points_are() {
+    fn startup_budget_is_time_based() {
         let path = oval_1683();
         let times = sample_times(555, START_MS_SAMPLE_RATE_TESTS, SAMPLE_INTERVAL_SEC);
         let raw = sample_by_time(
@@ -3752,7 +3801,7 @@ mod tests {
             &[],
         );
         let k = startup_point_count(&times, START_MS_SAMPLE_RATE_TESTS, 555);
-        assert_eq!(k, 18, "真机起步窗口是 18 个点");
+        assert_eq!(k, 2, "起步窗口是最小的 2 个采样点");
 
         let per_point = |ratio: f64| -> (f64, Vec<f64>) {
             // 预算必须走**采样阶段**（[`sample_by_time_with_ratio`]）——
@@ -3781,7 +3830,8 @@ mod tests {
                 .windows(2)
                 .map(|w| geo::distance((w[0].lat, w[0].lon), (w[1].lat, w[1].lon)))
                 .collect();
-            let head = d[..k].iter().sum::<f64>() / k as f64;
+            // 窗口内只有 k-1 段（第 k 个点已经出窗）
+            let head = d[..k - 1].iter().sum::<f64>() / (k - 1) as f64;
             (head, d)
         };
 
@@ -3790,18 +3840,16 @@ mod tests {
         let (loose, _) = per_point(0.06);
 
         println!(
-            "[startup] 每点间距：真机预算 {:.1}% → {real_dev:.2}m，3% → {mid:.2}m，6% → {loose:.2}m",
-            REAL_DEVICE_STARTUP_DIST_RATIO * 100.0
+            "[startup] 每点间距：1.1% → {real_dev:.2}m，3% → {mid:.2}m，6% → {loose:.2}m"
         );
-        assert!(
-            real_dev < 1.5,
-            "真机基准下每点应约 1.0 米，实际 {real_dev:.2} 米"
-        );
-        assert!(
-            mid > real_dev * 1.5,
-            "预算 3% 的每点间距应明显大于真机基准：{mid:.2} vs {real_dev:.2}"
-        );
-        assert!(loose > mid, "预算越大每点间距越大：{loose:.2} vs {mid:.2}");
+        // 预算按窗口时长算：18.4 m / 86 s × 5 s ≈ 1.07 m
+        let want = STARTUP_MPS * startup_sec(555) as f64;
+        for (tag, got) in [("1.1%", real_dev), ("3%", mid), ("6%", loose)] {
+            assert!(
+                (got - want).abs() < 0.05,
+                "比例 {tag} 的起步点距应为 {want:.2} 米，实际 {got:.2} 米"
+            );
+        }
         // 全程总里程不许变（压缩只重新分配，不许凭空多出或少掉路程）。
         let total_raw: f64 = raw
             .windows(2)
@@ -3819,21 +3867,14 @@ mod tests {
         // 2. **预算调大 ⇒ 缩水变小**（窗口内少挤掉一点，窗口外少拉长一点，
         //    补偿更完整）—— 这条才是「这个旋钮不会让里程更不准」的保证。
         let (_, d_real) = per_point(REAL_DEVICE_STARTUP_DIST_RATIO);
-        let (_, d3) = per_point(0.03);
-        let total_3: f64 = d3.iter().sum();
         let total_real: f64 = d_real.iter().sum();
         println!(
-            "[startup] 总里程：压缩前 {total_raw:.1}m，真机预算后 {total_real:.1}m（{:.1}%），3% 后 {total_3:.1}m（{:.1}%）",
+            "[startup] 总里程：压缩前 {total_raw:.1}m，预算分配后 {total_real:.1}m（{:.1}%）",
             (total_real - total_raw) / total_raw * 100.0,
-            (total_3 - total_raw) / total_raw * 100.0,
         );
         assert!(
-            (total_3 - total_raw).abs() < total_raw * 0.05,
-            "压缩后总里程 {total_3:.1}m vs 压缩前 {total_raw:.1}m：缩水超过 5%"
-        );
-        assert!(
-            total_3 >= total_real,
-            "预算调大后总里程不该更短：3% 档 {total_3:.1}m < 真机档 {total_real:.1}m"
+            (total_real - total_raw).abs() < total_raw * 0.05,
+            "压缩后总里程 {total_real:.1}m vs 压缩前 {total_raw:.1}m：缩水超过 5%"
         );
     }
 

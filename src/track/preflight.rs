@@ -756,13 +756,12 @@ fn check_totals(c: &Check, issues: &mut Vec<Issue>) {
     }
 }
 
-/// 起步窗口按 15.5% 外推的提示（超过真机样本范围只提示）。
+/// 起步窗口超过真机样本窗口长度时的提示（只提示）。
+///
+/// 起步窗口现在封顶在 [`super::STARTUP_MAX_SEC`]（86 秒，即 555 秒样本自身的
+/// 窗口），所以这条按构造不会触发。保留是为了万一上限被放宽：那时窗口超过
+/// 样本长度的部分同样没有实测支撑。
 fn check_startup(c: &Check, issues: &mut Vec<Issue>) {
-    //
-    // 起步窗口按总时长的 15.5% 算，这个比例只来自一份 555 秒的真机样本
-    // （窗口 86 秒）。更长的记录没有对照，外推出来的秒数、以及那段时间里
-    // 该有多少个零速度点，都没有实测撑着。只提示、不拦：拦了等于拿推测
-    // 当判据，反而会挡住本来能提交的记录。
     if c.total_time_sec > 0 {
         let window = super::startup_sec(c.total_time_sec);
         let sample_cap = super::startup_sec(555);
@@ -770,7 +769,7 @@ fn check_startup(c: &Check, issues: &mut Vec<Issue>) {
             issues.push(Issue::info(
                 "STARTUP_EXTRAPOLATED",
                 format!(
-                    "总时长 {}s 的起步窗口按 15.5% 外推为 {window}s，超过 86s 的部分没有真机样本",
+                    "总时长 {}s 的起步窗口为 {window}s，超过 86s 的部分没有真机样本",
                     c.total_time_sec
                 ),
             ));
@@ -1174,28 +1173,21 @@ mod tests {
         assert!(r.issues.iter().any(|i| i.code == "BUCKET_STEPS"));
     }
 
+    /// 起步窗口封顶 86 秒之后，长跑步不再外推，这条提示不该出现。
     #[test]
-    fn long_run_gets_startup_extrapolation_note() {
+    fn long_run_gets_no_startup_extrapolation_note() {
         let (pts, sim, sp) = sample();
         let mut c = check(&pts, &sim, &sp, &[]);
-        c.total_time_sec = 555;
-        assert!(
-            !inspect(&c)
-                .issues
-                .iter()
-                .any(|i| i.code == "STARTUP_EXTRAPOLATED"),
-            "555 秒正好是样本本身的时长，不该提示外推"
-        );
-        c.total_time_sec = 1800;
-        let r = inspect(&c);
-        let hit = r
-            .issues
-            .iter()
-            .find(|i| i.code == "STARTUP_EXTRAPOLATED")
-            .expect("1800 秒应提示起步窗口外推");
-        // 只验这条本身是 Info；强行改时长会让时间轴那些检查同时报致命，
-        // 那是测试构造的副作用，不代表这条会拦提交。
-        assert_eq!(hit.level, Level::Info, "只提示，不阻断");
+        for total in [555i64, 1200, 1800, 2488] {
+            c.total_time_sec = total;
+            assert!(
+                !inspect(&c)
+                    .issues
+                    .iter()
+                    .any(|i| i.code == "STARTUP_EXTRAPOLATED"),
+                "{total} 秒不该提示起步窗口外推"
+            );
+        }
     }
 
     #[test]

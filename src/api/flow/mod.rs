@@ -726,10 +726,10 @@ mod tests {
 
     // ---- merged from former `mod body_pace_tests` ----
 
-    /// 已经越界：2km/11min 的主体配速约 4'35"，快于 5'00" 下界。
+    /// 已经越界：2km/10min 的主体配速约 4'58"，快于 5'00" 下界。
     #[test]
     fn too_fast_body_is_flagged() {
-        let note = body_pace_note(2000.0, 660, Some((5.0, 10.0))).unwrap();
+        let note = body_pace_note(2000.0, 600, Some((5.0, 10.0))).unwrap();
         assert!(note.contains("快于下界"), "{note}");
     }
 
@@ -741,14 +741,15 @@ mod tests {
         assert!(!note.starts_with('!'), "不该是警告：{note}");
     }
 
-    /// 贴边：2km/12min 的主体配速是 5'04"，距 5'00" 下界只有 4 秒。
+    /// 贴边：2km/640 秒（10 分 40 秒）的主体配速是 5'17"，距 5'00" 下界只有
+    /// 17 秒。
     /// 这就是用户那张图「在 5' 线上反复穿越」的直接成因。
     #[test]
     fn hugging_the_edge_warns() {
-        let note = body_pace_note(2000.0, 720, Some((5.0, 10.0))).unwrap();
+        let note = body_pace_note(2000.0, 640, Some((5.0, 10.0))).unwrap();
         assert!(note.starts_with("! [pace]"), "{note}");
         assert!(note.contains("距区间边界只有"), "{note}");
-        assert!(note.contains("5'04"), "应报出主体配速，实际 {note}");
+        assert!(note.contains("5'17"), "应报出主体配速，实际 {note}");
     }
 
     /// 太慢：主体超过上界。
