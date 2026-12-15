@@ -347,7 +347,7 @@ export function AuditPage() {
         </div>
 
         {/* Sub-tab Pill Switcher */}
-        <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[var(--subtle)] p-1">
+        <div className="thin-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl bg-[var(--subtle)] p-1">
           {(
             [
               ['records', '跑步记录', Activity],
@@ -362,7 +362,7 @@ export function AuditPage() {
               type="button"
               onClick={() => setTab(key)}
               className={cn(
-                'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
+                'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors sm:py-1.5',
                 tab === key
                   ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs'
                   : 'text-[var(--muted)] hover:text-[var(--ink)]',
@@ -550,9 +550,11 @@ export function AuditPage() {
                             style={{ width: `${pct}%` }}
                           />
                         </div>
-                        <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
-                          <span>{sm.text || `${sm.sname || '本学期'} 进度`}</span>
-                          <span className="font-mono-num font-medium text-[var(--ink)]">
+                        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-0.5 text-[11px] text-[var(--muted)]">
+                          <span className="min-w-0 flex-1">
+                            {sm.text || `${sm.sname || '本学期'} 进度`}
+                          </span>
+                          <span className="font-mono-num shrink-0 font-medium whitespace-nowrap text-[var(--ink)]">
                             完成 {pct.toFixed(1)}%
                           </span>
                         </div>
@@ -1240,40 +1242,68 @@ export function AuditPage() {
               description="通过本工具提交过记录后会自动落盘记录。"
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-[var(--border)] text-[var(--muted)]">
-                  <tr>
-                    <th className="py-2">状态</th>
-                    <th className="py-2">时间段</th>
-                    <th className="py-2">记录 rrid</th>
-                    <th className="py-2">本地 UUID</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {ledgerData.items.map((item) => (
-                    <tr key={item.uuid}>
-                      <td className="py-2.5">
-                        {item.state === 'accepted' ? (
-                          <Badge tone="success">已入账</Badge>
-                        ) : item.state === 'pending' ? (
-                          <Badge tone="warn">待核对</Badge>
-                        ) : (
-                          <Badge tone="danger">已驳回</Badge>
-                        )}
-                      </td>
-                      <td className="font-mono-num py-2.5">
-                        {formatDateTime(item.startMs)} ~ {formatDateTime(item.stopMs)}
-                      </td>
-                      <td className="font-mono-num py-2.5">{item.rrid ?? '—'}</td>
-                      <td className="font-mono-num py-2.5 text-[var(--muted)]">
-                        {item.uuid.slice(0, 12)}…
-                      </td>
+            <>
+              {/* 手机：台账按卡片列，时间不再横向溢出 */}
+              <div className="divide-y divide-[var(--border)] md:hidden">
+                {ledgerData.items.map((item) => (
+                  <div key={item.uuid} className="py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      {item.state === 'accepted' ? (
+                        <Badge tone="success">已入账</Badge>
+                      ) : item.state === 'pending' ? (
+                        <Badge tone="warn">待核对</Badge>
+                      ) : (
+                        <Badge tone="danger">已驳回</Badge>
+                      )}
+                      <span className="font-mono-num text-[11px] text-[var(--muted)]">
+                        rrid {item.rrid ?? '—'}
+                      </span>
+                    </div>
+                    <div className="font-mono-num mt-1.5 text-[11px] text-[var(--ink)]">
+                      {formatDateTime(item.startMs)}
+                    </div>
+                    <div className="font-mono-num text-[11px] text-[var(--muted)]">
+                      至 {formatDateTime(item.stopMs)} · {item.uuid.slice(0, 12)}…
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[var(--border)] text-[var(--muted)]">
+                    <tr>
+                      <th className="py-2">状态</th>
+                      <th className="py-2">时间段</th>
+                      <th className="py-2">记录 rrid</th>
+                      <th className="py-2">本地 UUID</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {ledgerData.items.map((item) => (
+                      <tr key={item.uuid}>
+                        <td className="py-2.5">
+                          {item.state === 'accepted' ? (
+                            <Badge tone="success">已入账</Badge>
+                          ) : item.state === 'pending' ? (
+                            <Badge tone="warn">待核对</Badge>
+                          ) : (
+                            <Badge tone="danger">已驳回</Badge>
+                          )}
+                        </td>
+                        <td className="font-mono-num py-2.5">
+                          {formatDateTime(item.startMs)} ~ {formatDateTime(item.stopMs)}
+                        </td>
+                        <td className="font-mono-num py-2.5">{item.rrid ?? '—'}</td>
+                        <td className="font-mono-num py-2.5 text-[var(--muted)]">
+                          {item.uuid.slice(0, 12)}…
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Card>
       )}

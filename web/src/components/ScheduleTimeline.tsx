@@ -63,13 +63,20 @@ export function ScheduleTimeline({
       </div>
 
       <div className="relative h-16 w-full overflow-hidden rounded-lg bg-[var(--surface)]">
-        {timeline.ticks.map((tick) => (
+        {timeline.ticks.map((tick, index) => (
           <div
             key={tick.min}
             className="absolute top-0 bottom-0 border-l border-[var(--border)]/70"
             style={{ left: `${tick.pct}%` }}
           >
-            <span className="font-mono-num absolute top-0.5 left-1 text-[9px] text-[var(--muted)]">
+            <span
+              className={cn(
+                'font-mono-num absolute top-0.5 left-1 text-[9px] text-[var(--muted)]',
+                // 手机上一格只有 20px 宽，隔一个刻度显示标签；贴右墙的最后一个必然被裁掉
+                index % 2 === 1 && 'hidden sm:inline',
+                tick.pct > 92 && 'hidden sm:inline',
+              )}
+            >
               {tick.label}
             </span>
           </div>
@@ -109,7 +116,10 @@ export function ScheduleTimeline({
 
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-[var(--muted)]">
         {timeline.slots.map((slot) => (
-          <span key={slot.uid} className={cn(slot.offToday && 'line-through opacity-60')}>
+          <span
+            key={slot.uid}
+            className={cn('max-w-[46%] truncate', slot.offToday && 'line-through opacity-60')}
+          >
             <span className="font-mono-num">{slot.slot}</span> {slot.label}
             {slot.conflict ? ' ⚠' : ''}
           </span>

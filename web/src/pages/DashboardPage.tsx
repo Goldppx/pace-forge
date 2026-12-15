@@ -322,16 +322,16 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* 4 KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="p-4">
+      {/* 4 KPI Cards：手机两列，桌机四列 */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <Card className="p-3.5 sm:p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-[var(--muted)]">受控账号</span>
             <span className="flex size-8 items-center justify-center rounded-xl bg-[var(--subtle)] text-[var(--ink)]">
               <Users className="size-4" />
             </span>
           </div>
-          <div className="font-mono-num mt-3 text-2xl font-bold text-[var(--ink)]">
+          <div className="font-mono-num mt-2.5 text-xl font-bold text-[var(--ink)] sm:mt-3 sm:text-2xl">
             {totalAcc} <span className="text-xs font-normal text-[var(--muted)]">个</span>
           </div>
           <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--muted)]">
@@ -344,16 +344,16 @@ export function DashboardPage() {
           </div>
         </Card>
 
-        <Card className="p-4">
+        <Card className="p-3.5 sm:p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-[var(--muted)]">学期有效进度</span>
             <span className="flex size-8 items-center justify-center rounded-xl bg-[var(--brand-soft)] text-[var(--brand-text)]">
               <Target className="size-4" />
             </span>
           </div>
-          <div className="font-mono-num mt-3 text-2xl font-bold text-[var(--ink)]">
+          <div className="font-mono-num mt-2.5 flex flex-wrap items-baseline gap-x-1 text-lg font-bold whitespace-nowrap text-[var(--ink)] sm:mt-3 sm:text-2xl">
             {(doneM / 1000).toFixed(2)}
-            <span className="text-xs font-normal text-[var(--muted)]">
+            <span className="text-[10px] font-normal text-[var(--muted)] sm:text-xs">
               {targetM > 0 ? ` / ${(targetM / 1000).toFixed(1)} km` : ' km'}
             </span>
           </div>
@@ -380,7 +380,7 @@ export function DashboardPage() {
           </div>
         </Card>
 
-        <Card className="p-4">
+        <Card className="p-3.5 sm:p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-[var(--muted)]">违规名单自查</span>
             <button
@@ -394,11 +394,15 @@ export function DashboardPage() {
           </div>
           <div className="mt-3 flex items-center gap-2">
             {cheat?.status === 'no_record' ? (
-              <span className="text-xl font-bold text-[var(--brand-text)]">无违规记录</span>
+              <span className="text-lg font-bold sm:text-xl text-[var(--brand-text)]">
+                无违规记录
+              </span>
             ) : cheat?.status === 'flagged' ? (
-              <span className="text-xl font-bold text-[var(--danger-text)]">已被标记</span>
+              <span className="text-lg font-bold sm:text-xl text-[var(--danger-text)]">
+                已被标记
+              </span>
             ) : (
-              <span className="text-xl font-bold text-[var(--muted)]">
+              <span className="text-lg font-bold sm:text-xl text-[var(--muted)]">
                 {cheat?.label || '待查询'}
               </span>
             )}
@@ -410,14 +414,14 @@ export function DashboardPage() {
           </div>
         </Card>
 
-        <Card className="p-4">
+        <Card className="p-3.5 sm:p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-[var(--muted)]">本地提交台账</span>
             <span className="flex size-8 items-center justify-center rounded-xl bg-[var(--subtle)] text-[var(--ink)]">
               <CheckCircle2 className="size-4" />
             </span>
           </div>
-          <div className="font-mono-num mt-3 text-2xl font-bold text-[var(--ink)]">
+          <div className="font-mono-num mt-2.5 text-xl font-bold text-[var(--ink)] sm:mt-3 sm:text-2xl">
             {overview.submissions.accepted}
             <span className="text-xs font-normal text-[var(--muted)]"> 笔已入账</span>
           </div>

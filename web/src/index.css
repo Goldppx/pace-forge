@@ -94,6 +94,15 @@
     padding: 0;
   }
 
+  /* 移动端用动态视口高度：地址栏收放时不跳动 */
+  @supports (height: 100dvh) {
+    html,
+    body,
+    #root {
+      height: 100dvh;
+    }
+  }
+
   html {
     color-scheme: light;
     -webkit-font-smoothing: antialiased;
@@ -110,6 +119,47 @@
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     font-size: 14px;
     line-height: 1.5;
+  }
+
+  /* ---------- 移动端手感：去掉长按高亮、拦住橡皮筋、输入框不触发缩放 ---------- */
+  @media (max-width: 1023px) {
+    body {
+      overscroll-behavior-y: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* iOS 对字号 <16px 的输入框会在聚焦时强制放大整页 */
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
+
+    /* 触控目标不小于 44px 的可点区域 */
+    button,
+    a[role="button"] {
+      touch-action: manipulation;
+    }
+  }
+}
+
+/* 安全区：刘海屏底部 / 顶部留白，桌面端为 0 */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* 移动端底部标签栏占位，避免内容被遮住 */
+.above-tabbar {
+  padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  .above-tabbar {
+    padding-bottom: 0;
   }
 }
 

@@ -502,21 +502,22 @@ export function Layout() {
               >
                 <Menu className="size-4" />
               </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="hidden lg:inline-flex"
-                onClick={() => setCollapsed((v) => !v)}
-                aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
-              >
-                {collapsed ? (
-                  <PanelLeftOpen className="size-4" />
-                ) : (
-                  <PanelLeftClose className="size-4" />
-                )}
-              </Button>
+              <span className="hidden lg:block">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setCollapsed((v) => !v)}
+                  aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+                >
+                  {collapsed ? (
+                    <PanelLeftOpen className="size-4" />
+                  ) : (
+                    <PanelLeftClose className="size-4" />
+                  )}
+                </Button>
+              </span>
 
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-[var(--brand-text)]">
+              <span className="hidden items-center gap-1.5 rounded-full border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-[var(--brand-text)] sm:inline-flex">
                 <span className="size-1.5 rounded-full bg-[var(--brand)] pulse-dot" />
                 <span>协议基线 7.4.21</span>
               </span>
@@ -578,12 +579,49 @@ export function Layout() {
 
           {/* Content Scroll Area */}
           <main className="thin-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-            <div className="mx-auto w-full max-w-6xl p-4 sm:p-6 lg:p-8">
+            <div className="above-tabbar mx-auto w-full max-w-6xl p-4 sm:p-6 lg:p-8">
               <ErrorBoundary resetKey={location.pathname}>
                 <Outlet />
               </ErrorBoundary>
             </div>
           </main>
+
+          {/* Mobile Tab Bar：手机上没有侧栏，主入口常驻底部 */}
+          <nav
+            aria-label="主导航"
+            className="pb-safe shrink-0 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md lg:hidden"
+          >
+            <div className="flex h-[52px] items-stretch">
+              {[...NAV, { key: 'settings', to: '/settings', label: '设置', icon: Settings2 }].map(
+                (item) => {
+                  const Icon = item.icon;
+                  const active = isActive(item.to);
+                  return (
+                    <Link
+                      key={item.key}
+                      to={item.to}
+                      aria-current={active ? 'page' : undefined}
+                      className={cn(
+                        'relative flex flex-1 flex-col items-center justify-center gap-1 transition-colors active:bg-[var(--subtle)]',
+                        active ? 'text-[var(--ink)]' : 'text-[var(--muted)]',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'absolute top-0 h-[2px] w-6 rounded-full transition-opacity',
+                          active ? 'bg-[var(--brand)] opacity-100' : 'opacity-0',
+                        )}
+                      />
+                      <Icon className={cn('size-[18px]', active && 'text-[var(--brand-text)]')} />
+                      <span className={cn('text-[10px] leading-none', active && 'font-semibold')}>
+                        {item.label}
+                      </span>
+                    </Link>
+                  );
+                },
+              )}
+            </div>
+          </nav>
         </div>
       </div>
 

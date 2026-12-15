@@ -1055,7 +1055,7 @@ export function RunStudioPage() {
             切换页面自动暂存草稿（关闭页面自动清除）· 点击「存为预设」长久保存 · 先自检再提交
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <Button
             variant="outline"
             size="sm"
@@ -1074,25 +1074,27 @@ export function RunStudioPage() {
             <Compass className="size-3.5" />
             查围栏 / 点位
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => void handlePlan()}
-            loading={planLoading}
-          >
-            <Sparkles className="size-3.5" />
-            生成并自检
-          </Button>
-          <Button variant="danger" size="sm" onClick={() => void handleOpenConfirm()}>
-            <Play className="size-3.5" />
-            提交成绩
-          </Button>
+          <div className="col-span-2 hidden gap-2 sm:col-span-1 sm:flex">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void handlePlan()}
+              loading={planLoading}
+            >
+              <Sparkles className="size-3.5" />
+              生成并自检
+            </Button>
+            <Button variant="danger" size="sm" onClick={() => void handleOpenConfirm()}>
+              <Play className="size-3.5" />
+              提交成绩
+            </Button>
+          </div>
         </div>
       </div>
 
       {/* Preset Bar */}
-      <Card className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+      <Card className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="flex w-full min-w-0 flex-1 flex-wrap items-center gap-2 sm:w-auto">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
             <Bookmark className="size-3.5 text-[var(--brand)]" />
             路线预设
@@ -1100,7 +1102,7 @@ export function RunStudioPage() {
           <select
             value={activePresetId}
             onChange={(e) => handleLoadPreset(e.target.value)}
-            className="h-8 min-w-[180px] rounded-lg border border-[var(--border)] bg-[var(--subtle)]/60 px-2.5 text-xs text-[var(--ink)]"
+            className="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--subtle)]/60 px-2.5 text-xs text-[var(--ink)] sm:h-8 sm:w-auto sm:min-w-[180px]"
           >
             <option value="">选择常用方案（共 {presets.length} 条）</option>
             {presets.map((p) => (
@@ -1120,6 +1122,7 @@ export function RunStudioPage() {
           <Button
             variant="outline"
             size="sm"
+            className="flex-1 sm:flex-none"
             onClick={() => {
               const cur = presets.find((p) => p.id === activePresetId);
               setPresetName(cur ? cur.name : `${fence?.name || '校园路线'} ${distance}km`);
@@ -1141,22 +1144,47 @@ export function RunStudioPage() {
             </Button>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <Button
             variant="ghost"
             size="sm"
+            className="flex-1 sm:flex-none"
             onClick={handleResetDraft}
             title="清空当前会话草稿并恢复默认起点"
           >
             <RotateCcw className="size-3.5" />
             重置默认
           </Button>
-          <Button variant="outline" size="sm" onClick={handleReverseRoute}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="flex-1 sm:flex-none"
+            onClick={handleReverseRoute}
+          >
             <ArrowLeftRight className="size-3.5" />
             一键反向跑
           </Button>
         </div>
       </Card>
+
+      {/* 手机底部常驻操作条：压在标签栏上方，滚到哪都能自检 / 提交 */}
+      <div className="pb-safe fixed inset-x-0 bottom-[calc(52px+env(safe-area-inset-bottom,0px))] z-20 border-t border-[var(--border)] bg-[var(--surface)]/95 px-4 py-2 backdrop-blur-md lg:hidden">
+        <div className="flex items-center gap-2">
+          <Button
+            variant="primary"
+            className="h-11 flex-1"
+            onClick={() => void handlePlan()}
+            loading={planLoading}
+          >
+            <Sparkles className="size-4" />
+            生成并自检
+          </Button>
+          <Button variant="danger" className="h-11 flex-1" onClick={() => void handleOpenConfirm()}>
+            <Play className="size-4" />
+            提交成绩
+          </Button>
+        </div>
+      </div>
 
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -1793,7 +1821,7 @@ export function RunStudioPage() {
           )}
 
           <LeafletMap
-            heightClass="h-[500px] flex-1 min-h-[400px]"
+            heightClass="h-[320px] min-h-[260px] sm:h-[420px] lg:h-[500px] lg:flex-1"
             fence={fence}
             checkpoints={checkpoints}
             track={planResult?.coords ?? []}
@@ -2207,6 +2235,9 @@ export function RunStudioPage() {
           </div>
         )}
       </Modal>
+
+      {/* 给固定操作条让位，避免最后一块内容被压在条下 */}
+      <div className="h-16 lg:hidden" aria-hidden />
     </div>
   );
 }

@@ -212,6 +212,33 @@ mod tests {
         assert!(boundary.contains("componentDidCatch"));
     }
 
+    /// 移动端外壳：底部标签栏、安全区占位、动态视口高度、时间轴降密度。
+    /// 缺任何一项，手机上就会出现「点了没入口 / 被刘海挡住 / 顶出屏幕」。
+    #[test]
+    fn mobile_shell_keeps_tabbar_and_safe_area() {
+        let layout = include_str!("../../web/src/components/Layout.tsx");
+        assert!(
+            layout.contains("aria-label=\"主导航\""),
+            "Layout 缺少底部标签栏"
+        );
+        assert!(layout.contains("pb-safe"), "标签栏没有适配底部安全区");
+        assert!(layout.contains("above-tabbar"), "内容区没有给标签栏留位");
+
+        let css = include_str!("../../web/src/index.css");
+        assert!(css.contains("100dvh"), "移动端没有用动态视口高度");
+        assert!(css.contains("env(safe-area-inset-bottom"), "没有安全区内距");
+        assert!(
+            css.contains("font-size: 16px"),
+            "输入框字号不足会在 iOS 聚焦时放大整页"
+        );
+
+        let timeline = include_str!("../../web/src/components/ScheduleTimeline.tsx");
+        assert!(
+            timeline.contains("index % 2 === 1"),
+            "时间轴在窄屏没有降低刻度密度"
+        );
+    }
+
     /// 主题开关：本地选择优先，其次跟随系统；切换后持久化并继续监听系统变化。
     #[test]
     fn theme_switch_persists_choice_and_follows_system() {

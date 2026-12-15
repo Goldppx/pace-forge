@@ -227,93 +227,172 @@ export function SchedulePage() {
           description="命令行 `pace-forge schedule import` 可以从 crontab 生成草稿；导入后默认停用，核对无误再启用。"
         />
       ) : (
-        <Card className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="text-[11px] text-[var(--muted)]">
-              <tr className="border-b border-[var(--border)]">
-                <th className="px-3 py-2">账号</th>
-                <th className="px-3 py-2">槽位</th>
-                <th className="px-3 py-2">星期</th>
-                <th className="px-3 py-2">距离 km</th>
-                <th className="px-3 py-2">时长 min</th>
-                <th className="px-3 py-2">跑法</th>
-                <th className="px-3 py-2">今日</th>
-                <th className="px-3 py-2">启用</th>
-                <th className="px-3 py-2">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {plans.map((p) => (
-                <tr key={p.uid} className="border-b border-[var(--border)] last:border-0">
-                  <td className="px-3 py-2 text-[var(--ink)]">
-                    {p.account?.label || p.account?.name || p.uid}
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      value={p.slot}
-                      onChange={(e) => patch(p.uid, { slot: e.target.value })}
-                      className="h-7 w-20 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 font-mono-num text-[var(--ink)]"
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <input
-                      value={p.daysOfWeek}
-                      onChange={(e) => patch(p.uid, { daysOfWeek: e.target.value })}
-                      className="h-7 w-20 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 font-mono-num text-[var(--ink)]"
-                    />
-                  </td>
-                  <td className="px-3 py-2 font-mono-num text-[var(--muted)]">
-                    {p.distanceLo.toFixed(1)}–{p.distanceHi.toFixed(1)}
-                  </td>
-                  <td className="px-3 py-2 font-mono-num text-[var(--muted)]">
-                    {p.durationLo.toFixed(0)}–{p.durationHi.toFixed(0)}
-                  </td>
-                  <td className="px-3 py-2 text-[var(--muted)]">
-                    {p.mode}
-                    {p.mode.startsWith('stadium') ? ` · ${p.lane} 道` : ''}
-                  </td>
-                  <td className="px-3 py-2">
+        <>
+          {/* 手机：一条计划一张卡，改槽位不用横向拖动 */}
+          <div className="space-y-2.5 md:hidden">
+            {plans.map((p) => (
+              <Card key={p.uid} className="p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-[var(--ink)]">
+                      {p.account?.label || p.account?.name || p.uid}
+                    </div>
+                    <div className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
+                      {p.distanceLo.toFixed(1)}–{p.distanceHi.toFixed(1)} km ·{' '}
+                      {p.durationLo.toFixed(0)}–{p.durationHi.toFixed(0)} min · {p.mode}
+                      {p.mode.startsWith('stadium') ? ` · ${p.lane} 道` : ''}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
                     {p.today ? (
                       <Badge tone={STATUS_TONE[p.today.status] ?? 'neutral'}>
                         {STATUS_TEXT[p.today.status] ?? p.today.status}
                       </Badge>
-                    ) : (
-                      <span className="text-[var(--muted)]">—</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
+                    ) : null}
+                    <label className="flex items-center gap-1 text-[11px] text-[var(--muted)]">
+                      <input
+                        type="checkbox"
+                        checked={p.enabled}
+                        onChange={(e) => patch(p.uid, { enabled: e.target.checked })}
+                        aria-label={`启用 ${p.uid}`}
+                        className="size-4"
+                      />
+                      启用
+                    </label>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <label className="text-[11px] text-[var(--muted)]">
+                    槽位
                     <input
-                      type="checkbox"
-                      checked={p.enabled}
-                      onChange={(e) => patch(p.uid, { enabled: e.target.checked })}
-                      aria-label={`启用 ${p.uid}`}
+                      value={p.slot}
+                      onChange={(e) => patch(p.uid, { slot: e.target.value })}
+                      className="mt-1 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono-num text-[var(--ink)]"
                     />
-                  </td>
-                  <td className="px-3 py-2">
-                    <div className="flex gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => void rowAction(p.uid, 'run')}
-                      >
-                        <Play className="size-3.5" /> 立即
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => void rowAction(p.uid, 'skip')}
-                      >
-                        <SkipForward className="size-3.5" /> 跳过
-                      </Button>
-                    </div>
-                  </td>
+                  </label>
+                  <label className="text-[11px] text-[var(--muted)]">
+                    星期
+                    <input
+                      value={p.daysOfWeek}
+                      onChange={(e) => patch(p.uid, { daysOfWeek: e.target.value })}
+                      className="mt-1 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono-num text-[var(--ink)]"
+                    />
+                  </label>
+                </div>
+
+                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void rowAction(p.uid, 'run')}
+                    className="h-10"
+                  >
+                    <Play className="size-3.5" /> 立即
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void rowAction(p.uid, 'skip')}
+                    className="h-10"
+                  >
+                    <SkipForward className="size-3.5" /> 跳过
+                  </Button>
+                </div>
+              </Card>
+            ))}
+          </div>
+
+          <Card className="hidden overflow-x-auto md:block">
+            <table className="w-full text-left text-xs">
+              <thead className="text-[11px] text-[var(--muted)]">
+                <tr className="border-b border-[var(--border)]">
+                  <th className="px-3 py-2">账号</th>
+                  <th className="px-3 py-2">槽位</th>
+                  <th className="px-3 py-2">星期</th>
+                  <th className="px-3 py-2">距离 km</th>
+                  <th className="px-3 py-2">时长 min</th>
+                  <th className="px-3 py-2">跑法</th>
+                  <th className="px-3 py-2">今日</th>
+                  <th className="px-3 py-2">启用</th>
+                  <th className="px-3 py-2">操作</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
+              </thead>
+              <tbody>
+                {plans.map((p) => (
+                  <tr key={p.uid} className="border-b border-[var(--border)] last:border-0">
+                    <td className="px-3 py-2 text-[var(--ink)]">
+                      {p.account?.label || p.account?.name || p.uid}
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        value={p.slot}
+                        onChange={(e) => patch(p.uid, { slot: e.target.value })}
+                        className="h-7 w-20 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 font-mono-num text-[var(--ink)]"
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        value={p.daysOfWeek}
+                        onChange={(e) => patch(p.uid, { daysOfWeek: e.target.value })}
+                        className="h-7 w-20 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 font-mono-num text-[var(--ink)]"
+                      />
+                    </td>
+                    <td className="px-3 py-2 font-mono-num text-[var(--muted)]">
+                      {p.distanceLo.toFixed(1)}–{p.distanceHi.toFixed(1)}
+                    </td>
+                    <td className="px-3 py-2 font-mono-num text-[var(--muted)]">
+                      {p.durationLo.toFixed(0)}–{p.durationHi.toFixed(0)}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--muted)]">
+                      {p.mode}
+                      {p.mode.startsWith('stadium') ? ` · ${p.lane} 道` : ''}
+                    </td>
+                    <td className="px-3 py-2">
+                      {p.today ? (
+                        <Badge tone={STATUS_TONE[p.today.status] ?? 'neutral'}>
+                          {STATUS_TEXT[p.today.status] ?? p.today.status}
+                        </Badge>
+                      ) : (
+                        <span className="text-[var(--muted)]">—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        type="checkbox"
+                        checked={p.enabled}
+                        onChange={(e) => patch(p.uid, { enabled: e.target.checked })}
+                        aria-label={`启用 ${p.uid}`}
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void rowAction(p.uid, 'run')}
+                        >
+                          <Play className="size-3.5" /> 立即
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void rowAction(p.uid, 'skip')}
+                        >
+                          <SkipForward className="size-3.5" /> 跳过
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        </>
       )}
 
       <p className="text-[11px] leading-relaxed text-[var(--muted)]">

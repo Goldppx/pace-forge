@@ -326,7 +326,7 @@ export function SettingsPage() {
       </div>
 
       {/* Horizontal Tab Pill Bar (Qjrxy-main style) */}
-      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-[var(--subtle)] p-1 sm:grid-cols-5">
+      <div className="thin-scrollbar flex gap-1 overflow-x-auto rounded-2xl bg-[var(--subtle)] p-1 sm:grid sm:grid-cols-5">
         {(
           [
             ['appearance', '外观主题', Palette],
@@ -341,7 +341,7 @@ export function SettingsPage() {
             type="button"
             onClick={() => setTab(key)}
             className={cn(
-              'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium transition-colors',
+              'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors sm:py-2',
               tab === key
                 ? 'bg-[var(--surface)] text-[var(--ink)] shadow-2xs'
                 : 'text-[var(--muted)] hover:text-[var(--ink)]',
