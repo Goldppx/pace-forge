@@ -538,7 +538,10 @@ fn local_check(dist_km: f64, dur_min: f64) {
                 let dd = if i == 0 {
                     0.0
                 } else {
-                    pace_forge::track::geo::distance((pts3[i - 1].0, pts3[i - 1].1), (pts3[i].0, pts3[i].1))
+                    pace_forge::track::geo::distance(
+                        (pts3[i - 1].0, pts3[i - 1].1),
+                        (pts3[i].0, pts3[i].1),
+                    )
                 };
                 let _ = writeln!(
                     f,
