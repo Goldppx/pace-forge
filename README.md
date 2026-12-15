@@ -108,6 +108,7 @@ Windows 发布包提供安装器与免安装 ZIP 两种形式，双击 `pace-for
 以下工作没有走 PR，是直接从贡献者的 fork 核对后移植进主干的，一并致谢：
 
 - **[@r3vonutto-g](https://github.com/r3vonutto-g)**：第五代真机模板回放引擎（`src/track/replay.rs`、`src/track/replay_data.rs`，把真机截图逐像素数字化成配速 / 停步 / 海拔模板）、按 2026-12 设备做的步频与步幅重标定、GPS 掉点改用哈希挑选、`PACE_CHECK_DUMP` 逐点导出。原型见其 fork [r3vonutto-g/pace-forge](https://github.com/r3vonutto-g/pace-forge) 的提交 `a7f25dd`、`eb91287`、`ad7c955`；移植时保留了主干的 40 秒起步窗口口径，步频仍走回归标定。
+- **[@Lvaxy-dup](https://github.com/Lvaxy-dup)**：整套网页控制台（React 19 + React Router + TanStack Query + Tailwind v4，`web/src`）、常用路线预设的数据模型、迁移包思路。原型见其 fork [Lvaxy-dup/pace-forge](https://github.com/Lvaxy-dup/pace-forge) 的提交 `ce8eb28`；主干保留了原有引擎、调度与 Android/CI，并补齐了它前端所需的后端接口，另加了定时计划页与桌面外壳。
 
 ## 开源许可
 

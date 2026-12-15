@@ -101,6 +101,9 @@ struct BackupPayload {
     /// 出口代理，只留 `http://host:port`，不带凭据。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     egress_proxy: String,
+    /// 常用路线预设（与网页/命令行共用同一份 presets.json）。
+    #[serde(default)]
+    presets: Vec<crate::presets::RoutePreset>,
 }
 
 /// 导入结果，给 CLI 打印用。
@@ -114,6 +117,8 @@ pub struct ImportReport {
     pub accounts: usize,
     /// 恢复的禁区块数。
     pub blockers: usize,
+    /// 恢复的路线预设条数。
+    pub presets: usize,
 }
 
 // ---------------------------------------------------------------------------
@@ -347,6 +352,7 @@ fn collect(base: &Path, dir: &Path) -> BackupPayload {
         device_models,
         blockers: crate::track::roadnet::load_local_blockers_in(base),
         egress_proxy: sanitize_proxy(&crate::config::global().network.egress_proxy),
+        presets: crate::presets::load_in(dir),
     }
 }
 
@@ -422,7 +428,58 @@ fn apply(
         crate::track::roadnet::save_local_blockers_in(base, &payload.blockers)?;
         report.blockers = payload.blockers.len();
     }
+    if !payload.presets.is_empty() {
+        // 按 ID 合并：同 ID 覆盖，新 ID 追加；`--overwrite` 时整份替换。
+        let mut list = if overwrite {
+            Vec::new()
+        } else {
+            crate::presets::load_in(dir)
+        };
+        for p in &payload.presets {
+            if let Some(slot) = list.iter_mut().find(|x| x.id == p.id) {
+                *slot = p.clone();
+            } else if list.len() < crate::presets::MAX_PRESETS {
+                list.push(p.clone());
+            }
+        }
+        crate::presets::save_in(dir, &list)?;
+        report.presets = payload.presets.len();
+    }
     Ok(report)
+}
+
+/// 导出前的内容清单：给网页「导出」按钮显示「这次会带走什么」。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportSummary {
+    /// 账号数。
+    pub accounts: usize,
+    /// 设备号个数。
+    pub device_ids: usize,
+    /// 机型个数。
+    pub device_models: usize,
+    /// 手绘禁区块数。
+    pub blockers: usize,
+    /// 路线预设条数。
+    pub presets: usize,
+    /// 是否配了出口代理（凭据不带走）。
+    pub has_proxy: bool,
+    /// 生成文件名用的时间戳（毫秒）。
+    pub exported_at_ms: i64,
+}
+
+/// 读一遍本机状态，汇总迁移包会带走的内容（不加密、不写盘）。
+#[must_use]
+pub fn summary() -> ExportSummary {
+    let p = collect(&home_dir(), &accounts_data_dir());
+    ExportSummary {
+        accounts: p.accounts.len(),
+        device_ids: p.device_ids.len(),
+        device_models: p.device_models.len(),
+        blockers: p.blockers.len(),
+        presets: p.presets.len(),
+        has_proxy: !p.egress_proxy.is_empty(),
+        exported_at_ms: p.exported_at_ms,
+    }
 }
 
 /// 导出迁移包（生产路径）。
@@ -495,6 +552,13 @@ mod tests {
                 (47.3801, 103.9501),
             ]],
             egress_proxy: "http://127.0.0.1:7890".into(),
+            presets: vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": "p1", "name": "东区操场 2km", "mode": "stadium", "lane": 3,
+                    "distance": 2.0, "paceMin": 5.5, "paceMax": 6.6,
+                }))
+                .expect("样例预设"),
+            ],
         }
     }
 

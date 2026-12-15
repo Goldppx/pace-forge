@@ -36,14 +36,17 @@ use crate::web::http::{
 };
 use crate::web::state::{AccountSessionAction, Shared, State, lock_state};
 use routes::{
-    handle_account_summary, handle_accounts, handle_add_account, handle_batch, handle_blockers_get,
-    handle_blockers_put, handle_cheat, handle_del_account, handle_device_get, handle_device_put,
-    handle_egress_put, handle_fences, handle_gates_get, handle_gates_put, handle_login,
-    handle_login_all, handle_login_one, handle_logout_one, handle_netcheck, handle_obs_fetch,
-    handle_plan, handle_points, handle_raw, handle_record_detail, handle_records, handle_run,
-    handle_schedule_run_now, handle_schedule_skip, handle_schedules_get, handle_schedules_put,
-    handle_schedules_resample, handle_schedules_spread, handle_semester, handle_starttimes,
-    handle_switch, handle_toggle,
+    handle_account_summary, handle_accounts, handle_add_account, handle_ai_list, handle_ai_records,
+    handle_ai_submit, handle_audit, handle_backup_export, handle_backup_import, handle_batch,
+    handle_blockers_get, handle_blockers_put, handle_cheat, handle_del_account, handle_device_auto,
+    handle_device_get, handle_device_put, handle_egress_put, handle_fences, handle_gates_get,
+    handle_gates_put, handle_gmttime, handle_login, handle_login_all, handle_login_one,
+    handle_logout_one, handle_netcheck, handle_obs_fetch, handle_overview, handle_plan,
+    handle_points, handle_presets_delete, handle_presets_get, handle_presets_save, handle_raw,
+    handle_recommend, handle_record_detail, handle_records, handle_run, handle_schedule_run_now,
+    handle_schedule_skip, handle_schedules_get, handle_schedules_put, handle_schedules_resample,
+    handle_schedules_spread, handle_semester, handle_starttimes, handle_submissions, handle_switch,
+    handle_toggle,
 };
 
 /// 同时在处理的请求上限。
@@ -334,6 +337,28 @@ fn handle(mut request: tiny_http::Request, state: Shared) -> Result<(), Error> {
             };
             handle_egress_put(request, state, &body)
         }
+        (Method::Get, "/api/presets") => handle_presets_get(request),
+        (Method::Post, "/api/presets") => {
+            let body = match read_json(&mut request) {
+                Ok(v) => v,
+                Err(e) => return json_err_code(request, 400, &e.to_string()),
+            };
+            handle_presets_save(request, &body)
+        }
+        (Method::Post, "/api/backup/export") => {
+            let body = match read_json(&mut request) {
+                Ok(v) => v,
+                Err(e) => return json_err_code(request, 400, &e.to_string()),
+            };
+            handle_backup_export(request, &body)
+        }
+        (Method::Post, "/api/backup/import") => {
+            let body = match read_json(&mut request) {
+                Ok(v) => v,
+                Err(e) => return json_err_code(request, 400, &e.to_string()),
+            };
+            handle_backup_import(request, &body)
+        }
         (Method::Get, "/api/gates") => handle_gates_get(request),
         (Method::Post, "/api/gates") => {
             let body = match read_json(&mut request) {
@@ -349,6 +374,33 @@ fn handle(mut request: tiny_http::Request, state: Shared) -> Result<(), Error> {
                 Err(e) => return json_err_code(request, 400, &e.to_string()),
             };
             handle_device_put(request, state, &body)
+        }
+        (Method::Post, "/api/device/auto") => {
+            let body = match read_json(&mut request) {
+                Ok(v) => v,
+                Err(e) => return json_err_code(request, 400, &e.to_string()),
+            };
+            handle_device_auto(request, state, &body)
+        }
+        (Method::Get, "/api/overview") => handle_overview(request, state),
+        (Method::Get, "/api/recommend") => handle_recommend(request, state, &query),
+        (Method::Get, "/api/gmttime") => handle_gmttime(request, state),
+        (Method::Get, "/api/submissions") => handle_submissions(request, state),
+        (Method::Post, "/api/audit") => {
+            let body = match read_json(&mut request) {
+                Ok(v) => v,
+                Err(e) => return json_err_code(request, 400, &e.to_string()),
+            };
+            handle_audit(request, state, &body)
+        }
+        (Method::Get, "/api/ai/list") => handle_ai_list(request, state),
+        (Method::Get, "/api/ai/records") => handle_ai_records(request, state, &query),
+        (Method::Post, "/api/ai/submit") => {
+            let body = match read_json(&mut request) {
+                Ok(v) => v,
+                Err(e) => return json_err_code(request, 400, &e.to_string()),
+            };
+            handle_ai_submit(request, state, &body)
         }
         (Method::Get, "/api/cheat") => handle_cheat(request, state, &query),
         (Method::Get, "/api/blockers") => handle_blockers_get(request),
@@ -402,6 +454,12 @@ fn handle(mut request: tiny_http::Request, state: Shared) -> Result<(), Error> {
                     _ => json_err_code(request, 404, "unknown schedule action"),
                 };
             }
+            if let Some(rest) = path.strip_prefix("/api/presets/") {
+                if method == Method::Delete && !rest.is_empty() && !rest.contains('/') {
+                    return handle_presets_delete(request, rest);
+                }
+                return json_err_code(request, 404, "unknown preset action");
+            }
             if let Some(rest) = path.strip_prefix("/api/accounts/") {
                 // /api/accounts/{id}/switch  |  /api/accounts/{id}  (DELETE)
                 let mut it = rest.splitn(2, '/');
@@ -424,6 +482,12 @@ fn handle(mut request: tiny_http::Request, state: Shared) -> Result<(), Error> {
                     Err(_) => return json_err_code(request, 400, "rrid 不是数字"),
                 };
                 return handle_record_detail(request, state, rrid);
+            }
+            // 前端是单页应用（React Router）：/run、/accounts、/audit、/settings
+            // 这些路径没有对应文件，刷新时回落首页骨架，由前端接管路由。
+            if method == Method::Get && !path.starts_with("/api/") && !path.contains('.') {
+                let html = crate::web::assets::index_html();
+                return respond_static(request, html.as_ref(), "text/html; charset=utf-8");
             }
             json_err_code(request, 404, "not found")
         }

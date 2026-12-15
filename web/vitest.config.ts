@@ -1,23 +1,20 @@
-/* Vitest：挂载 Vue 组件做行为测试（不用 eval(bundle)）。
- *
- * 只收 test/unit 下的 .test.ts；依赖解析规则与 vite.app.config.ts 共用
- * frontend-resolve.ts。 */
 import { resolve } from 'node:path';
-import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vitest/config';
-import { frontendNodeModules } from './frontend-resolve';
 
+// Tests run in jsdom: the api client touches window/sessionStorage/fetch, and
+// the geo helpers are pure. The `@` alias mirrors vite.config.ts.
 export default defineConfig({
-  plugins: [frontendNodeModules(), vue()],
-  define: {
-    'process.env.NODE_ENV': JSON.stringify('test'),
-  },
-  // 测试与组件都在仓库根下的 src/，不在 web/ 这一层。
-  server: {
-    fs: { allow: [resolve(import.meta.dirname, '..')] },
+  resolve: {
+    alias: {
+      '@': resolve(import.meta.dirname, 'src'),
+    },
   },
   test: {
     environment: 'jsdom',
-    include: ['test/unit/**/*.test.ts'],
+    // One jsdom per worker instead of per file: the per-file setup dominated
+    // the runtime (45s of a 47s run).
+    pool: 'vmThreads',
+    include: ['test/**/*.test.ts'],
+    restoreMocks: true,
   },
 });

@@ -57,9 +57,16 @@
 - 结果：
   - 命中集中在第一、二节的 4 个 CC BY-NC 文件（gt4image 153 行、gt4 50 行、cheat 15 行），均已署名并按 CC 分发；
   - 其余文件仅剩 27 行**协议字段名枚举**（见「其它」），属协议事实；
-  - 前端源码为手写 Vue/TypeScript；运行时第三方依赖见「控制台前端运行时依赖」。
+  - 控制台前端为 React/TypeScript，整套取自 MIT 许可的 fork `Lvaxy-dup/pace-forge`（见「控制台前端来源」）；运行时第三方依赖见「控制台前端运行时依赖」。
 - 署名纠正时间线：首次补署名与许可边界 `497105a`（2026-12-04），本次审计重写紧随其后（2026-12-05），
   均在 CC BY-NC 4.0 第 6(b) 条「发现违规后 30 天内纠正可恢复授权」的窗口内。
+
+## 控制台前端来源
+
+`web/src` 整套控制台前端（React 19 + React Router + TanStack Query + Tailwind v4）取自
+**Lvaxy-dup/pace-forge**（本仓库的 fork，MIT，与本仓库同一许可），提交 `ce8eb28`。
+本仓库在其基础上补了定时计划页、桌面外壳接线，并把后端接口补齐到它的契约。
+感谢 @Lvaxy-dup 的实现；调度页与桌面外壳沿用本仓库原有能力。
 
 ## 许可边界
 
@@ -69,35 +76,25 @@
 
 ## 控制台前端运行时依赖
 
-`web/dist/js/app.js` 由 Vite 打包，内嵌以下运行时依赖，随二进制分发。版权声明与
+`web/dist/assets/app.js` 由 Vite 打包，内嵌以下运行时依赖，随二进制分发。版权声明与
 许可全文见 [`THIRD-PARTY-LICENSES/WebConsole-Runtime.txt`](THIRD-PARTY-LICENSES/WebConsole-Runtime.txt)。
 
 | 依赖 | 版本 | 许可 |
 | --- | --- | --- |
-| Vue（含 @vue/runtime-core、runtime-dom、reactivity、shared） | 3.5.47 | MIT |
-| Naive UI | 2.45.3 | MIT |
-| axios | 1.22.0 | MIT |
-| ECharts | 6.1.0 | Apache-2.0（另附 NOTICE） |
-| vue-echarts | 8.3.2 | MIT |
+| React / React DOM | 19.3.1 | MIT |
+| scheduler（React 依赖） | 0.28.0 | MIT |
+| react-router / react-router-dom | 7.18.7 | MIT |
+| @tanstack/react-query / query-core | 5.108.7 | MIT |
+| clsx | 2.1.1 | MIT |
+| lucide-react（图标） | 0.511.0 | ISC |
 | Leaflet | 1.9.4 | BSD-2-Clause |
-| zrender（ECharts 依赖） | 6.1.0 | BSD-3-Clause |
-| tslib（ECharts 依赖） | 2.3.0 | 0BSD |
-| d3（ECharts 内含，`licenses/LICENSE-d3`） | — | BSD-3-Clause |
-| vueuc（Naive UI 依赖） | 0.4.66 | MIT |
-| seemly（Naive UI 依赖） | 0.3.10 | MIT |
-| css-render / @css-render/plugin-bem / @css-render/vue3-ssr（Naive UI 依赖） | 0.15.14 | MIT |
-| evtd（Naive UI 依赖） | 0.2.4 | MIT |
-| vdirs（Naive UI 依赖） | 0.1.8 | MIT |
-| vooks（Naive UI 依赖） | 0.2.12 | MIT |
-| lodash-es（Naive UI 依赖） | 4.18.1 | MIT |
-| @emotion/hash（Naive UI 依赖） | 0.8.0 | MIT |
-| @juggle/resize-observer（Naive UI 依赖） | 3.4.0 | Apache-2.0 |
 
-本表按 `web/dist/js/app.js` 的实际打包内容列全（可用构建时 `--sourcemap` 复核
+本表按 `web/dist/assets/app.js` 的实际打包内容列全（可用构建时 `--sourcemap` 复核
 `sources`），每个包的版权行与许可全文见
 [`THIRD-PARTY-LICENSES/WebConsole-Runtime.txt`](THIRD-PARTY-LICENSES/WebConsole-Runtime.txt)。
-Naive UI 的传递依赖各有独立版权人，**不能**靠「node_modules 里留着 LICENSE」履行
-再分发义务——`node_modules` 不随二进制或压缩包分发。
+各包的传递依赖各有独立版权人，**不能**靠「node_modules 里留着 LICENSE」履行
+再分发义务——`node_modules` 不随二进制或压缩包分发。Tailwind CSS 只在构建期生成样式，
+不随二进制分发运行时代码。
 
 Leaflet 不再从 CDN 拉取：外链被拦时控制台会整页静默失效（#86）。
 

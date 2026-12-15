@@ -86,9 +86,14 @@ mod tests {
                 "骨架引用 {p} 没有对应静态文件，浏览器会拿到 404"
             );
         }
-        // index.html 自身是入口，其余文件必须被骨架引用。
+        // index.html 自身是入口；LICENSE 是随包分发的法律文件；Leaflet 的图标
+        // 由 leaflet.css 与 leaflet.js 在运行时拉取，不出现在骨架里。
+        // 其余文件必须被骨架引用。
         for name in Dist::iter() {
-            if name == "index.html" {
+            if name == "index.html"
+                || name.ends_with("LICENSE")
+                || name.starts_with("vendor/leaflet/images/")
+            {
                 continue;
             }
             let route = format!("/{name}");
@@ -131,197 +136,109 @@ mod tests {
         );
     }
 
-    /// 与前端 esc() 同一套实体表的镜像，用来跑注射样例回归：
-    /// 样例里的尖括号/引号必须全部变成实体，不留可解析成标签的裸 `<`。
-    fn esc_mirror(s: &str) -> String {
-        s.chars()
-            .map(|c| match c {
-                '&' => "&amp;".to_string(),
-                '<' => "&lt;".to_string(),
-                '>' => "&gt;".to_string(),
-                '"' => "&quot;".to_string(),
-                '\'' => "&#39;".to_string(),
-                _ => c.to_string(),
-            })
-            .collect()
+    /// React 源码：产物是压缩后的 app.js，源码级断言对着这里。
+    fn client_source() -> &'static str {
+        include_str!("../../web/src/api/client.ts")
     }
 
-    /// 空点集不能覆盖已查到的点位。
-    #[test]
-    fn empty_checkpoint_array_must_not_overwrite() {
-        assert!(
-            map_view_source().contains("Array.isArray(checkpoints) && checkpoints.length"),
-            "drawPreview 必须判非空才更新 lastCheckpoints"
-        );
-        assert!(
-            !map_view_source().contains("if (checkpoints) lastCheckpoints = checkpoints;"),
-            "旧的 truthy 判断还在，空数组照样会覆盖"
-        );
-    }
-
-    /// Vue 组件与 composable 源码：app.js 是压缩产物，变量名会被缩短，
-    /// 源码级断言对着这里。
-    fn map_view_source() -> &'static str {
-        include_str!("frontend/components/MapView.vue")
-    }
-
-    fn run_panel_source() -> &'static str {
-        include_str!("frontend/components/RunPanel.vue")
-    }
-
-    fn login_gate_source() -> &'static str {
-        include_str!("frontend/components/LoginGate.vue")
-    }
-
-    fn top_bar_source() -> &'static str {
-        include_str!("frontend/components/TopBar.vue")
-    }
-
-    fn theme_toggle_source() -> &'static str {
-        include_str!("frontend/components/ThemeToggle.vue")
-    }
-
-    fn use_console_source() -> &'static str {
-        include_str!("frontend/composables/useConsole.ts")
-    }
-
-    fn use_theme_source() -> &'static str {
-        include_str!("frontend/composables/useTheme.ts")
-    }
-
-    /// 多校区要有可切换的入口。
-    #[test]
-    fn multi_campus_selector_exists() {
-        assert!(
-            run_panel_source().contains("id=\"fenceSel\""),
-            "缺少校区/场地下拉"
-        );
-        assert!(
-            map_view_source().contains("function fillFenceSelect"),
-            "缺少填充下拉的函数"
-        );
-        assert!(
-            map_view_source().contains("window.__fences"),
-            "下拉的 change 处理要能拿到围栏数组"
-        );
-        assert!(
-            map_view_source().contains("setPickLocation(gl, go, false)"),
-            "选中校区后要把锚点挪过去"
-        );
-    }
-
-    #[test]
-    fn injection_payload_is_fully_escaped() {
-        let payloads = [
-            "<img src=x onerror=alert(1)>",
-            "\"><svg onload=alert(1)>",
-            "a'><script>alert(1)</script>",
-        ];
-        for p in payloads {
-            let out = esc_mirror(p);
-            assert!(!out.contains('<'), "残留裸尖括号: {out}");
-            assert!(!out.contains('>'), "残留裸尖括号: {out}");
-            assert!(!out.contains("<script"));
-        }
-    }
-
-    #[test]
-    fn upstream_sinks_are_wrapped_by_esc() {
-        // 转义函数在 MapView / RunPanel 各有一份，实体映射齐全。
-        assert!(map_view_source().contains("const esc ="));
-        for ent in ["&amp;", "&lt;", "&gt;", "&quot;", "&#39;"] {
-            assert!(map_view_source().contains(ent), "esc 实体映射缺失: {ent}");
-        }
-        // 刷跑结果仍是动态 HTML 块，对着未压缩的源码查。
-        for sink in [
-            "esc(r.fence.name)",
-            "esc(r.issueSummary)",
-            "esc(logs.join('\\n'))",
-            "esc((e as Error).message)",
-        ] {
-            assert!(run_panel_source().contains(sink), "缺少转义包裹: {sink}");
-        }
-        assert!(
-            map_view_source().contains("esc(c.name)"),
-            "MapView 的打卡点弹窗缺少转义"
-        );
+    fn theme_source() -> &'static str {
+        include_str!("../../web/src/lib/theme.tsx")
     }
 
     /// 接口封装必须带超时：上游挂起时不能让按钮永久停在 busy 态。
     #[test]
     fn api_request_has_timeout() {
-        let source = use_console_source();
+        let source = client_source();
         assert!(source.contains("API_TIMEOUT_MS"));
-        assert!(source.contains("timeout: API_TIMEOUT_MS"));
-        assert!(source.contains("ECONNABORTED"));
+        assert!(source.contains("AbortController"));
+        assert!(source.contains("ctrl.abort()"));
         assert!(source.contains("请求超时"));
-        assert!(Dist::get("js/app.js").is_some(), "缺少打包后的应用脚本");
+        assert!(Dist::get("assets/app.js").is_some(), "缺少打包后的应用脚本");
     }
 
-    /// 写操作必须有防重入：地图的禁区保存/网络自检用 busy 态，刷跑与账号面板
-    /// 用 Vue 的 submitting/busy ref（组件测试覆盖）。
+    /// 控制台口令只能走请求头：URL 上的 `?token=` 会进浏览器历史与日志，
+    /// 前端启动时必须把它从地址栏抹掉。
     #[test]
-    fn write_actions_guard_reentry() {
-        assert!(map_view_source().contains("busy(btn, true)"));
+    fn console_token_never_stays_in_url() {
+        let source = client_source();
+        assert!(source.contains("searchParams.delete('token')"));
+        assert!(source.contains("X-Pace-Token"));
+        assert!(
+            !source.contains("searchParams.set('token'"),
+            "接口封装还在往 URL 拼口令"
+        );
     }
 
-    /// 主题开关：首屏按「本地选择优先、否则跟随系统」写 data-theme；
-    /// 按钮切换后持久化，并继续跟随系统变化（未手动选择时）。
+    /// 上游文本一律走 React 的文本节点：`dangerouslySetInnerHTML` / `innerHTML`
+    /// 会把服务端返回的字符串当 HTML 执行，是这套界面唯一的 XSS 入口。
+    /// 对着源码查（产物里 React 自身带这些字符串，扫产物会误报）。
+    #[test]
+    fn react_sources_have_no_html_sinks() {
+        fn walk(dir: &std::path::Path) {
+            for entry in std::fs::read_dir(dir).expect("前端源码目录应存在") {
+                let path = entry.expect("目录项").path();
+                if path.is_dir() {
+                    walk(&path);
+                    continue;
+                }
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if !matches!(ext, "ts" | "tsx") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("读前端源码");
+                for sink in ["dangerouslySetInnerHTML", ".innerHTML"] {
+                    assert!(!text.contains(sink), "{} 里出现 {sink}", path.display());
+                }
+            }
+        }
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src"));
+    }
+
+    /// 主题开关：本地选择优先，其次跟随系统；切换后持久化并继续监听系统变化。
     #[test]
     fn theme_switch_persists_choice_and_follows_system() {
-        let boot = Dist::get("js/theme-boot.js")
-            .map(|f| String::from_utf8_lossy(&f.data).into_owned())
-            .expect("js/theme-boot.js 必须在嵌入目录里");
+        let theme = theme_source();
         assert!(
-            boot.contains("prefers-color-scheme: light"),
-            "首屏没有跟随系统偏好的分支"
-        );
-        assert!(
-            boot.contains("setAttribute('data-theme'"),
-            "首屏没有写 data-theme"
-        );
-        assert!(boot.contains("pace.theme"), "首屏没有读本地选择");
-
-        let theme = use_theme_source();
-        assert!(
-            theme.contains("localStorage.setItem(THEME_KEY"),
+            theme.contains("localStorage.setItem(STORAGE_KEY, next)"),
             "切换后没有持久化"
         );
         assert!(
-            theme.contains("prefers-color-scheme: light"),
-            "没有跟随系统主题变化"
+            theme.contains("prefers-color-scheme: dark"),
+            "没有跟随系统主题"
         );
         assert!(theme.contains("addEventListener"), "没有监听系统主题变化");
         assert!(
-            theme_toggle_source().contains("data-theme-toggle"),
-            "主题按钮缺少统一标识"
+            theme.contains("classList.toggle('dark'"),
+            "没有把主题落到 <html> 上"
         );
-        for page in [login_gate_source(), top_bar_source()] {
-            assert!(page.contains("<ThemeToggle"), "登录页与顶栏都要有主题开关");
-        }
-    }
-
-    /// 迁移完成后只剩一套 Vue 产物，骨架里不再引用经典脚本。
-    #[test]
-    fn classic_scripts_are_gone() {
-        assert!(
-            Dist::get("js/bundle.js").is_none(),
-            "旧的经典脚本 bundle 还在"
-        );
-        let html = String::from_utf8_lossy(&index_html()).into_owned();
-        for name in ["js/core.js", "js/session.js", "js/geo.js", "js/boot.js"] {
-            assert!(!html.contains(name), "骨架里还引用着 {name}");
-        }
     }
 
     /// 桌面外壳：?shell=desktop 的标记、缩放记忆与刷新快捷键。
     #[test]
     fn desktop_shell_keeps_zoom_and_refresh() {
-        let source = include_str!("frontend/lib/desktop-shell.ts");
+        let source = include_str!("../../web/src/lib/desktop-shell.ts");
         assert!(source.contains("get('shell')"), "没有识别 ?shell=desktop");
         assert!(source.contains("dataset.shell"), "没有标记桌面外壳");
         assert!(source.contains("pace.zoom"), "没有记住缩放比例");
         assert!(source.contains("event.key === 'F5'"), "没有接管刷新快捷键");
         assert!(source.contains("event.key === '-'"), "没有接管缩放快捷键");
+        assert!(
+            include_str!("../../web/src/main.tsx").contains("installDesktopShell()"),
+            "入口没有安装桌面外壳"
+        );
+    }
+
+    /// 单页应用的路由路径没有对应文件，必须回落首页骨架，否则刷新 404。
+    #[test]
+    fn spa_routes_fall_back_to_skeleton() {
+        let html = String::from_utf8_lossy(&index_html()).into_owned();
+        assert!(html.contains("id=\"root\""), "骨架缺少 React 挂载点");
+        for asset in [
+            "assets/app.js",
+            "assets/app.css",
+            "vendor/leaflet/leaflet.js",
+        ] {
+            assert!(Dist::get(asset).is_some(), "缺少 {asset}");
+        }
     }
 }

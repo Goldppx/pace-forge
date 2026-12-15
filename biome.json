@@ -1,11 +1,7 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "files": {
-    "includes": [
-      "src/web/frontend/**/*.ts",
-      "src/web/frontend/**/*.vue",
-      "web/*.ts"
-    ]
+    "includes": ["web/src/**/*.ts", "web/src/**/*.tsx", "web/test/**/*.ts", "web/*.ts"]
   },
   "formatter": {
     "enabled": true,
@@ -24,20 +20,23 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended"
-    }
-  },
-  "overrides": [
-    {
-      "includes": ["**/*.vue"],
-      "linter": {
-        "rules": {
-          "correctness": {
-            "noUnusedImports": "off",
-            "noUnusedVariables": "off"
-          }
-        }
+      "preset": "recommended",
+      "a11y": {
+        "noLabelWithoutControl": "warn",
+        "noAutofocus": "warn",
+        "noStaticElementInteractions": "warn",
+        "useSemanticElements": "warn"
+      },
+      "style": {
+        "noNonNullAssertion": "warn"
+      },
+      "suspicious": {
+        "noArrayIndexKey": "warn"
+      },
+      "correctness": {
+        "useExhaustiveDependencies": "warn"
       }
     }
-  ]
+  },
+  "overrides": []
 }

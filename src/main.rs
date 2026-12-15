@@ -1346,42 +1346,43 @@ fn log_export(i: usize, total: usize, rrid: Option<i64>, pts: usize) {
 /// 一行。stdin 读口令会回显，这是已知取舍：本地终端场景比引入 tty 控制简单，
 /// 提示语里已经写明。
 /// `pace-forge preset ...`：常用路线预设的增删改查与反向。
+///
+/// 与网页「路线预设」共用 `presets.json`：网页按 ID 认人，命令行按名字。
 fn do_preset(rest: &[String]) {
-    use pace_forge::presets::{self, Preset};
+    use pace_forge::presets::{self, RoutePreset};
     let sub = rest.first().map_or("list", std::string::String::as_str);
-    let mut list = match presets::load() {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("读预设失败: {}", e.message());
-            std::process::exit(1);
-        }
+    let flag = |key: &str| -> Option<String> {
+        rest.iter()
+            .position(|a| a == key)
+            .and_then(|i| rest.get(i + 1).cloned())
     };
-    let save_or_exit = |list: &[Preset]| {
-        if let Err(e) = presets::save(list) {
+    let save_or_exit = |list: &[RoutePreset]| {
+        if let Err(e) = presets::save_in(&pace_forge::api::session::data_dir(), list) {
             eprintln!("写预设失败: {}", e.message());
             std::process::exit(1);
         }
     };
     match sub {
         "list" => {
+            let list = presets::load();
             if list.is_empty() {
                 println!("（没有预设）");
                 return;
             }
             println!(
-                "{:<16} {:>7} {:>7} {:<8} {:>4} {:>6} {:>5}",
-                "名字", "里程km", "时长min", "跑法", "道次", "点数", "走道路"
+                "{:<18} {:>7} {:>11} {:<16} {:>4} {:>6}",
+                "名字", "里程km", "配速min/km", "模式", "道次", "点数"
             );
             for p in &list {
                 println!(
-                    "{:<16} {:>7.2} {:>7.1} {:<8} {:>4} {:>6} {:>5}",
+                    "{:<18} {:>7.2} {:>5.1}-{:<5.1} {:<16} {:>4} {:>6}",
                     p.name,
-                    p.distance_km,
-                    p.duration_min,
+                    p.distance,
+                    p.pace_min,
+                    p.pace_max,
                     p.mode,
-                    p.lane.map_or("-".to_string(), |v| v.to_string()),
-                    p.points.len(),
-                    if p.prefer_roads { "是" } else { "否" }
+                    p.lane,
+                    p.custom_path.len()
                 );
             }
         }
@@ -1390,7 +1391,8 @@ fn do_preset(rest: &[String]) {
                 eprintln!("用法: pace-forge preset show <名字>");
                 std::process::exit(2);
             };
-            let Some(p) = presets::get(&list, name) else {
+            let list = presets::load();
+            let Some(p) = presets::find_by_name(&list, name) else {
                 eprintln!("没有这个预设：{name}");
                 std::process::exit(1);
             };
@@ -1405,15 +1407,15 @@ fn do_preset(rest: &[String]) {
         "save" => {
             let Some(name) = rest.get(1) else {
                 eprintln!(
-                    "用法: pace-forge preset save <名字> [--distance K] [--duration M] [--mode stadium] [--lane N] [--path p.json] [--no-roads] [--alt 245-306]"
+                    "用法: pace-forge preset save <名字> [--distance K] [--pace 5.5-6.6] \
+[--mode free|stadium|stadium_spatial|draw] [--lane N] [--sport 1|4] \
+[--path p.json] [--no-roads] [--alt 245-306] [--center lat,lng] [--end lat,lng]"
                 );
                 std::process::exit(2);
             };
-            let flag = |key: &str| -> Option<String> {
-                rest.iter()
-                    .position(|a| a == key)
-                    .and_then(|i| rest.get(i + 1).cloned())
-            };
+            let mut list = presets::load();
+            // 同名即更新：没给的字段沿用旧值，改一个道次不用重填一份。
+            let old = presets::find_by_name(&list, name).cloned();
             let num = |key: &str, default: f64| -> f64 {
                 match flag(key) {
                     None => default,
@@ -1426,85 +1428,133 @@ fn do_preset(rest: &[String]) {
                     },
                 }
             };
-            // 已有同名预设时，未给出的字段沿用旧值（只改一个参数不用重填全份）。
-            let old = presets::get(&list, name).cloned();
-            let points = match flag("--path") {
+            let (pace_min, pace_max) = match flag("--pace") {
+                Some(raw) => parse_pair(&raw, "--pace"),
+                None => (
+                    old.as_ref().map_or(5.5, |p| p.pace_min),
+                    old.as_ref().map_or(6.6, |p| p.pace_max),
+                ),
+            };
+            let (alt_min, alt_max) = match flag("--alt") {
+                Some(raw) => {
+                    let (lo, hi) = parse_pair(&raw, "--alt");
+                    (Some(lo), Some(hi))
+                }
+                None => (
+                    old.as_ref().and_then(|p| p.alt_min),
+                    old.as_ref().and_then(|p| p.alt_max),
+                ),
+            };
+            let (center_lat, center_lng) = match flag("--center") {
+                Some(raw) => {
+                    let (lat, lng) = parse_pair(&raw, "--center");
+                    (Some(lat), Some(lng))
+                }
+                None => (
+                    old.as_ref().and_then(|p| p.center_lat),
+                    old.as_ref().and_then(|p| p.center_lng),
+                ),
+            };
+            let (end_lat, end_lng) = match flag("--end") {
+                Some(raw) => {
+                    let (lat, lng) = parse_pair(&raw, "--end");
+                    (Some(lat), Some(lng))
+                }
+                None => (
+                    old.as_ref().and_then(|p| p.end_lat),
+                    old.as_ref().and_then(|p| p.end_lng),
+                ),
+            };
+            let custom_path = match flag("--path") {
                 Some(path) => match load_points_file(&path) {
-                    Ok(v) => v,
+                    Ok(v) => v.into_iter().map(|(lat, lng)| [lat, lng]).collect(),
                     Err(e) => {
                         eprintln!("读手绘轨迹失败: {e}");
                         std::process::exit(1);
                     }
                 },
-                None => old.as_ref().map(|p| p.points.clone()).unwrap_or_default(),
+                None => old
+                    .as_ref()
+                    .map_or_else(Vec::new, |p| p.custom_path.clone()),
             };
-            let alt = flag("--alt").map(|raw| parse_alt_range(&raw));
-            let preset = Preset {
+            let mut preset = RoutePreset {
+                id: old.as_ref().map_or_else(String::new, |p| p.id.clone()),
                 name: name.clone(),
-                distance_km: num("--distance", old.as_ref().map_or(2.0, |p| p.distance_km)),
-                duration_min: num("--duration", old.as_ref().map_or(12.0, |p| p.duration_min)),
+                sport_type: flag("--sport")
+                    .and_then(|v| v.parse::<u8>().ok())
+                    .unwrap_or_else(|| old.as_ref().map_or(1, |p| p.sport_type)),
                 mode: flag("--mode")
                     .or_else(|| old.as_ref().map(|p| p.mode.clone()))
-                    .unwrap_or_else(|| "route".into()),
-                lane: flag("--lane").and_then(|v| v.parse::<i64>().ok()),
-                alt_min: alt
-                    .map(|(lo, _)| lo)
-                    .or(old.as_ref().and_then(|p| p.alt_min)),
-                alt_max: alt
-                    .map(|(_, hi)| hi)
-                    .or(old.as_ref().and_then(|p| p.alt_max)),
-                points,
-                prefer_roads: if rest.iter().any(|a| a == "--no-roads") {
-                    false
+                    .unwrap_or_else(|| "free".into()),
+                lane: flag("--lane")
+                    .and_then(|v| v.parse::<u8>().ok())
+                    .unwrap_or_else(|| old.as_ref().map_or(1, |p| p.lane)),
+                distance: num("--distance", old.as_ref().map_or(2.0, |p| p.distance)),
+                pace_min,
+                pace_max,
+                alt_min,
+                alt_max,
+                center_lat,
+                center_lng,
+                end_lat,
+                end_lng,
+                no_roads: if rest.iter().any(|a| a == "--no-roads") {
+                    true
                 } else {
-                    old.as_ref().is_none_or(|p| p.prefer_roads)
+                    old.as_ref().is_some_and(|p| p.no_roads)
                 },
+                custom_path,
+                updated_at_ms: 0,
             };
-            match presets::upsert(&mut list, preset) {
-                Ok(existed) => {
-                    save_or_exit(&list);
-                    println!("{}预设：{name}", if existed { "已更新" } else { "已保存" });
-                }
-                Err(e) => {
-                    eprintln!("保存失败: {}", e.message());
+            if let Err(e) = presets::validate(&mut preset) {
+                eprintln!("保存失败: {}", e.message());
+                std::process::exit(2);
+            }
+            let existed = old.is_some();
+            if let Some(slot) = list.iter_mut().find(|p| p.id == preset.id) {
+                *slot = preset;
+            } else {
+                if list.len() >= presets::MAX_PRESETS {
+                    eprintln!("预设最多 {} 条，先删掉旧的", presets::MAX_PRESETS);
                     std::process::exit(2);
                 }
+                list.push(preset);
             }
+            save_or_exit(&list);
+            println!("{}预设：{name}", if existed { "已更新" } else { "已保存" });
         }
         "rm" => {
             let Some(name) = rest.get(1) else {
                 eprintln!("用法: pace-forge preset rm <名字>");
                 std::process::exit(2);
             };
-            if presets::remove(&mut list, name) {
-                save_or_exit(&list);
-                println!("已删除预设：{name}");
-            } else {
+            let mut list = presets::load();
+            let before = list.len();
+            list.retain(|p| p.name != *name);
+            if list.len() == before {
                 eprintln!("没有这个预设：{name}");
                 std::process::exit(1);
             }
+            save_or_exit(&list);
+            println!("已删除预设：{name}");
         }
         "reverse" => {
             let Some(name) = rest.get(1) else {
                 eprintln!("用法: pace-forge preset reverse <名字>");
                 std::process::exit(2);
             };
+            let mut list = presets::load();
             let Some(slot) = list.iter_mut().find(|p| p.name == *name) else {
                 eprintln!("没有这个预设：{name}");
                 std::process::exit(1);
             };
-            if presets::reverse_in_place(slot) {
-                save_or_exit(&list);
-                println!(
-                    "已反向：{name}（{} 个手绘点首尾互换）",
-                    list.iter()
-                        .find(|p| p.name == *name)
-                        .map_or(0, |p| p.points.len())
-                );
-            } else {
+            if !presets::reverse(slot) {
                 eprintln!("预设「{name}」没有手绘轨迹，方向由规划器决定，无法反向");
                 std::process::exit(2);
             }
+            let points = slot.custom_path.len();
+            save_or_exit(&list);
+            println!("已反向：{name}（{points} 个手绘点首尾互换）");
         }
         other => {
             eprintln!("未知子命令：{other}\n用法: pace-forge preset list|show|save|rm|reverse");
@@ -1513,7 +1563,7 @@ fn do_preset(rest: &[String]) {
     }
 }
 
-/// 读 `[[lat,lng], ...]` 的手绘轨迹文件（BD-09，与预设同口径）。
+/// 读 `[[lat,lng], ...]` 的手绘轨迹文件（GCJ-02，与预设同口径）。
 fn load_points_file(path: &str) -> Result<Vec<(f64, f64)>, std::string::String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let raw: Vec<(f64, f64)> =
@@ -1524,55 +1574,55 @@ fn load_points_file(path: &str) -> Result<Vec<(f64, f64)>, std::string::String> 
     Ok(raw)
 }
 
-/// `--alt 245-306` → `(245.0, 306.0)`。
-fn parse_alt_range(raw: &str) -> (f64, f64) {
+/// `--pace 5.5-6.6` / `--alt 245-306` / `--center 30.67,104.06` 这类两元参数。
+fn parse_pair(raw: &str, key: &str) -> (f64, f64) {
     let bad = || -> ! {
-        eprintln!("参数错误：--alt 「{raw}」应写成 下界-上界（如 245-306）");
+        eprintln!("参数错误：{key} 「{raw}」应写成 小-大 或  lat,lng");
         std::process::exit(2);
     };
-    let Some((lo, hi)) = raw.split_once('-') else {
+    let sep = if raw.contains(',') { ',' } else { '-' };
+    let Some((a, b)) = raw.split_once(sep) else {
         bad();
     };
-    match (lo.parse::<f64>(), hi.parse::<f64>()) {
-        (Ok(a), Ok(b)) if a.is_finite() && b.is_finite() && b >= a => (a, b),
+    match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+        (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => (x, y),
         _ => bad(),
     }
 }
 
 /// 按名字取预设，取不到直接退出（CLI 口径：参数错 = 退出码 2）。
-fn load_preset_or_exit(name: &str) -> pace_forge::presets::Preset {
-    match pace_forge::presets::load() {
-        Ok(list) => {
-            if let Some(p) = pace_forge::presets::get(&list, name) {
-                p.clone()
-            } else {
-                eprintln!("没有这个预设：{name}（先 pace-forge preset list 看看）");
-                std::process::exit(2);
-            }
-        }
-        Err(e) => {
-            eprintln!("读预设失败: {}", e.message());
-            std::process::exit(1);
-        }
+fn load_preset_or_exit(name: &str) -> pace_forge::presets::RoutePreset {
+    let list = pace_forge::presets::load();
+    if let Some(p) = pace_forge::presets::find_by_name(&list, name) {
+        p.clone()
+    } else {
+        eprintln!("没有这个预设：{name}（先 pace-forge preset list 看看）");
+        std::process::exit(2);
     }
 }
 
-/// `pace-forge run --preset <名字>`：距离/时长/轨迹/跑法整份取自预设。
-fn do_run_preset(preset: &pace_forge::presets::Preset, yes: bool) {
+/// `pace-forge run --preset <名字>`：参数整份取自预设。
+///
+/// 预设存的是配速区间而不是时长，这里取区间中值折算时长（与网页「自动时长」
+/// 同口径）；跑法 4 走户外跑链路。
+fn do_run_preset(preset: &pace_forge::presets::RoutePreset, yes: bool) {
+    let pace = f64::midpoint(preset.pace_min, preset.pace_max);
+    let dur_min = (preset.distance * pace * 60.0).round() / 60.0;
     println!(
-        "预设「{}」：{:.2} km / {:.0} 分钟 / {} / {} 个手绘点",
+        "预设「{}」：{:.2} km / {:.1} 分钟 / {} / {} 个手绘点",
         preset.name,
-        preset.distance_km,
-        preset.duration_min,
+        preset.distance,
+        dur_min,
         preset.mode,
-        preset.points.len()
+        preset.custom_path.len()
     );
+    let free_sport = (preset.sport_type == 4).then_some(4);
     run_with_preset(
-        preset.distance_km,
-        preset.duration_min,
+        preset.distance,
+        dur_min,
         None,
         yes,
-        None,
+        free_sport,
         Some(preset),
     );
 }
@@ -1618,8 +1668,8 @@ fn do_backup(rest: &[String]) {
             match backup::import(&content, &pass, overwrite) {
                 Ok(r) => {
                     println!(
-                        "已导入：设备号 {} 个 / 机型 {} 个 / 账号 {} 个 / 禁区 {} 块",
-                        r.device_ids, r.device_models, r.accounts, r.blockers
+                        "已导入：设备号 {} 个 / 机型 {} 个 / 账号 {} 个 / 禁区 {} 块 / 预设 {} 条",
+                        r.device_ids, r.device_models, r.accounts, r.blockers, r.presets
                     );
                     if r.accounts > 0 {
                         println!("账号密码已用本机密钥重新加密，可以直接登录。");
@@ -2038,7 +2088,7 @@ fn run_with_preset(
     start_at: Option<i64>,
     yes: bool,
     free_sport: Option<i32>,
-    preset: Option<&pace_forge::presets::Preset>,
+    preset: Option<&pace_forge::presets::RoutePreset>,
 ) {
     use pace_forge::api::{flow, session};
 
@@ -2080,7 +2130,15 @@ fn run_with_preset(
         distance_m: dist_km * 1000.0,
         duration_sec: (dur_min * 60.0).round() as i64,
         start_at_ms: start_at,
-        custom_path: preset.and_then(|p| (!p.points.is_empty()).then(|| p.points.clone())),
+        // 预设按 GCJ-02 存，RunParams 的手绘轨迹要 BD-09。
+        custom_path: preset.and_then(|p| {
+            (!p.custom_path.is_empty()).then(|| {
+                p.custom_path
+                    .iter()
+                    .map(|[lat, lng]| pace_forge::api::coord::gcj02_to_bd09(*lat, *lng))
+                    .collect()
+            })
+        }),
         sport_type: free_sport.unwrap_or(1),
         free_run: free_sport.is_some(),
         // 户外跑没有服务端时间窗口；记分跑(runMode=1)有，脚本跑容易被 11016 挡掉。
@@ -2091,8 +2149,10 @@ fn run_with_preset(
             cfg.run.run_mode
         },
         sample_step_m: cfg.run.step_m,
-        prefer_stadium: preset.map_or(cfg.run.prefer_stadium, |p| p.mode == "stadium"),
-        prefer_roads: preset.is_none_or(|p| p.prefer_roads),
+        prefer_stadium: preset.map_or(cfg.run.prefer_stadium, |p| {
+            p.mode == "stadium" || p.mode == "stadium_spatial"
+        }),
+        prefer_roads: preset.is_none_or(|p| !p.no_roads),
         alt_range: preset.and_then(|p| match (p.alt_min, p.alt_max) {
             (Some(lo), Some(hi)) => Some((lo, hi)),
             _ => None,

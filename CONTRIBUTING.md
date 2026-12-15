@@ -34,8 +34,9 @@
 ## 开发环境
 
 - **Rust**：使用 Rust stable 工具链；运行 `cargo test --lib` 无需联网。
-- **前端控制台**：源码位于 `src/web/frontend`（Vue 3 + TypeScript，入口 `main.ts`）。构建使用 pnpm + Vite：执行 `cd web && pnpm install --frozen-lockfile && pnpm run build`，构建产物位于 `web/dist` 并**随仓库提交**，Rust 侧通过 `rust-embed` 在编译期嵌入整棵目录（因此未安装 Node 工具链也可直接执行 `cargo build`）。修改前端源码后必须重新构建并一并提交 `web/dist`，CI 会重新构建并比对差异，不一致将直接失败。
-- **前端检查**：提交前运行 `cd web && pnpm run check && pnpm run test`（biome + vue-tsc + vitest）；构建期 Vite 会再解析一次产物。所有来自上游的可控文本（点位名称、围栏名称、报错原文等）一律经过 `esc()` 转义，数值字段保持原样。
+- **前端控制台**：源码位于 `web/src`（React 19 + TypeScript + Tailwind v4，入口 `main.tsx`；整套取自 Lvaxy-dup 的 fork，见 `THIRD-PARTY.md`）。构建使用 pnpm + Vite：执行 `cd web && pnpm install --frozen-lockfile && pnpm run build`，构建产物位于 `web/dist` 并**随仓库提交**，Rust 侧通过 `rust-embed` 在编译期嵌入整棵目录（因此未安装 Node 工具链也可直接执行 `cargo build`）。修改前端源码后必须重新构建并一并提交 `web/dist`，CI 会重新构建并比对差异，不一致将直接失败。
+- **前端检查**：提交前运行 `cd web && pnpm run check && pnpm run test`（biome + tsc + vitest，测试在 `web/test`）；构建期 `tsc -b` 与 Vite 会再解析一次产物。上游可控文本（点位名称、围栏名称、报错原文等）一律走 React 文本插值自动转义，**禁止** `dangerouslySetInnerHTML` / `.innerHTML`（`src/web/assets.rs` 有源码级断言把关）。
+- **biome 口径**：格式化是硬门；`a11y/*`、`noNonNullAssertion`、`noArrayIndexKey`、`useExhaustiveDependencies` 在采用的控制台代码上设为 warn——为迎合它们改写整套外部实现，等于把刚统一的前端又分叉一次。新写代码仍按 error 的标准要求自己。
 
 ## 非代码贡献方式
 

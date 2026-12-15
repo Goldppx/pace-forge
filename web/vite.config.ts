@@ -1,79 +1,71 @@
-/* 控制台骨架构建（pnpm + vite）：console.css、theme-boot.js 与 index.html。
- *
- * Vue 应用由 vite.app.config.ts 单独产出 app.js 与 app.css；本配置只做三件事：
- *   1. 让 vite 处理 index.html 与 console.css（压缩、接线）；
- *   2. theme-boot.js 单独原样下发：首屏绘制前就需要 data-theme，所以由构建
- *      注入 </head> 同步执行；
- *   3. 把 app.js / app.css 的引用留给 post 阶段注入——它们由第二次构建产出。
- *
- * 产物名固定（不带 hash），dist/ 随仓库提交：CI 重新构建并 diff dist，
- * 钉住「提交的产物 == 源构建」。
- */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { transform } from 'esbuild';
+import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
-const FRONTEND = resolve(import.meta.dirname, '../src/web/frontend');
-const APP_CSS_TAG = '<link rel="stylesheet" href="/assets/app.css">';
+// Leaflet 走 npm 依赖（不再往仓库里塞 vendor 副本）：构建时把它的 dist 拷进
+// dist/vendor/leaflet，页面仍按 /vendor/leaflet/* 同步加载，离线可用。
+const LEAFLET_SRC = resolve(import.meta.dirname, 'node_modules/leaflet/dist');
+const LEAFLET_FILES = [
+  'leaflet.js',
+  'leaflet.css',
+  'images/marker-icon.png',
+  'images/marker-icon-2x.png',
+  'images/marker-shadow.png',
+  'images/layers.png',
+  'images/layers-2x.png',
+];
 
-function skeletonAssets(): Plugin {
+function copyLeafletVendor(): Plugin {
   return {
-    name: 'pace-skeleton-assets',
+    name: 'pace-copy-leaflet-vendor',
     apply: 'build',
-    transformIndexHtml: {
-      order: 'pre',
-      handler(html) {
-        return html
-          .replace(APP_CSS_TAG, '<!--PACE_APP_CSS-->')
-          .replace(/[ \t]*<script src="\/js\/[a-z]+\.js"><\/script>\r?\n/g, '');
-      },
-    },
-    async generateBundle() {
-      // Windows 检出可能是 CRLF；统一成 LF，保证各平台产物逐字节一致。
-      const themeBoot = readFileSync(resolve(FRONTEND, 'js/theme-boot.js'), 'utf8').replace(
-        /\r\n/g,
-        '\n',
-      );
-      // 只解析不取输出：语法门，同时保持产物字节与源一致（测试对着源断言）。
-      await transform(themeBoot, { minify: false, target: 'es2020' });
-      this.emitFile({ type: 'asset', fileName: 'js/theme-boot.js', source: themeBoot });
-    },
-  };
-}
-
-function restoreSkeleton(): Plugin {
-  return {
-    name: 'pace-restore-skeleton',
-    apply: 'build',
-    transformIndexHtml: {
-      order: 'post',
-      handler(html) {
-        return html
-          .replace('<!--PACE_APP_CSS-->', '')
-          .replace('</head>', `${APP_CSS_TAG}\n<script src="/js/theme-boot.js"></script>\n</head>`)
-          .replace('</body>', '<script src="/js/app.js"></script>\n</body>')
-          .replace(/\r\n/g, '\n');
-      },
+    generateBundle() {
+      for (const rel of LEAFLET_FILES) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `vendor/leaflet/${rel}`,
+          source: readFileSync(resolve(LEAFLET_SRC, rel)),
+        });
+      }
+      this.emitFile({
+        type: 'asset',
+        fileName: 'vendor/leaflet/LICENSE',
+        source: readFileSync(resolve(LEAFLET_SRC, '../LICENSE')),
+      });
     },
   };
 }
 
 export default defineConfig({
-  root: FRONTEND,
-  publicDir: false,
-  plugins: [skeletonAssets(), restoreSkeleton()],
+  plugins: [react(), tailwindcss(), copyLeafletVendor()],
+  resolve: {
+    alias: {
+      '@': resolve(import.meta.dirname, 'src'),
+    },
+  },
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': 'http://127.0.0.1:9999',
+      '/vendor': 'http://127.0.0.1:9999',
+    },
+  },
   build: {
     outDir: resolve(import.meta.dirname, 'dist'),
     emptyOutDir: true,
     assetsInlineLimit: 0,
+    sourcemap: false,
     rollupOptions: {
       output: {
+        // 固定文件名：供 Rust include_bytes!/include_str! 无哈希静态嵌入，零额外 crate 依赖。
+        inlineDynamicImports: true,
+        entryFileNames: 'assets/app.js',
         assetFileNames: (info) =>
           (info.names || []).some((n) => n.endsWith('.css'))
-            ? 'assets/console.css'
+            ? 'assets/app.css'
             : 'assets/[name][extname]',
-        entryFileNames: 'js/[name].js',
       },
     },
   },
