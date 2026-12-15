@@ -9,6 +9,10 @@ on:
       - 'android/**'
       - 'src/**'
       - 'crates/**'
+      # 前端产物被 include_bytes! 嵌进二进制：只改 web/ 不重编，APK 里还是旧界面。
+      - 'web/**'
+      - 'build.rs'
+      - 'assets/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
