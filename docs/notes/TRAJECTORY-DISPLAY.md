@@ -26,7 +26,7 @@
 > 「已定：候选 A」或「已定：候选 B」。在填之前，本文任何地方都**不给出**
 > 「App 到底会不会画线」的结论。
 >
-> 同内容的状态页：[`docs/trajectory-status.html`](docs/trajectory-status.html)
+> 同内容的状态页：[`trajectory-status.html`](../trajectory-status.html)
 > （浏览器直接打开，判定实验做不做、做完了怎么改，一眼能看完）。
 
 > 本文 2026-11-10 重写。上一版把「App 只读本地库、改报文没用」当成定论。
