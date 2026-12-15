@@ -23,6 +23,7 @@
 
 pub mod api;
 pub mod backup;
+pub mod presets;
 pub mod track;
 pub mod web;
 

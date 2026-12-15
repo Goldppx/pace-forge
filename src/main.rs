@@ -197,10 +197,20 @@ fn main() {
             local_check(dist_km, dur_min);
         }
         "run" => {
+            let yes = args.iter().any(|a| a == "-y" || a == "--yes");
+            // run --preset <名字>：参数整份取自预设，位置参数不再生效。
+            if let Some(idx) = args.iter().position(|a| a == "--preset") {
+                let Some(name) = args.get(idx + 1) else {
+                    eprintln!("用法: pace-forge run --preset <名字> [-y]");
+                    std::process::exit(2);
+                };
+                let preset = load_preset_or_exit(name);
+                do_run_preset(&preset, yes);
+                return;
+            }
             let dist_km = parse_num(&args, 1, 2.0, "距离(km)");
             let dur_min = parse_num(&args, 2, 12.0, "时长(min)");
             let (dist_km, dur_min) = checked_km_min(dist_km, dur_min);
-            let yes = args.iter().any(|a| a == "-y" || a == "--yes");
             do_run(dist_km, dur_min, yes);
         }
         "run-free" => {
@@ -306,6 +316,7 @@ fn main() {
         "export-records" => do_export_records(&args[1..]),
         "schedule" => do_schedule(&args[1..]),
         "backup" => do_backup(&args[1..]),
+        "preset" => do_preset(&args[1..]),
         "version" | "-V" | "--version" => {
             println!("pace-forge {}", pace_forge::VERSION);
         }
@@ -348,6 +359,8 @@ fn main() {
                 "  pace-forge tracks <json> [--top N]  两两重合矩阵，区分同向与反向；--top 只看前 N 对"
             );
             println!("  pace-forge schedule show       打印定时计划与今日状态");
+            println!("  pace-forge preset list|show|save|rm|reverse  常用路线预设");
+            println!("  pace-forge run --preset <名字> [-y]  按预设跑（参数整份取自预设）");
             println!("  pace-forge backup export <文件>  导出口令加密的迁移包（换机搬家）");
             println!("  pace-forge backup import <文件> [--overwrite]  导入迁移包");
             println!("  pace-forge schedule import [--file 路径] [--replace]  从 crontab 生成计划");
@@ -1332,6 +1345,238 @@ fn log_export(i: usize, total: usize, rrid: Option<i64>, pts: usize) {
 /// 导出口令优先读 `PACE_BACKUP_PASS`（脚本/无终端时用），否则从标准输入读
 /// 一行。stdin 读口令会回显，这是已知取舍：本地终端场景比引入 tty 控制简单，
 /// 提示语里已经写明。
+/// `pace-forge preset ...`：常用路线预设的增删改查与反向。
+fn do_preset(rest: &[String]) {
+    use pace_forge::presets::{self, Preset};
+    let sub = rest.first().map_or("list", std::string::String::as_str);
+    let mut list = match presets::load() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("读预设失败: {}", e.message());
+            std::process::exit(1);
+        }
+    };
+    let save_or_exit = |list: &[Preset]| {
+        if let Err(e) = presets::save(list) {
+            eprintln!("写预设失败: {}", e.message());
+            std::process::exit(1);
+        }
+    };
+    match sub {
+        "list" => {
+            if list.is_empty() {
+                println!("（没有预设）");
+                return;
+            }
+            println!(
+                "{:<16} {:>7} {:>7} {:<8} {:>4} {:>6} {:>5}",
+                "名字", "里程km", "时长min", "跑法", "道次", "点数", "走道路"
+            );
+            for p in &list {
+                println!(
+                    "{:<16} {:>7.2} {:>7.1} {:<8} {:>4} {:>6} {:>5}",
+                    p.name,
+                    p.distance_km,
+                    p.duration_min,
+                    p.mode,
+                    p.lane.map_or("-".to_string(), |v| v.to_string()),
+                    p.points.len(),
+                    if p.prefer_roads { "是" } else { "否" }
+                );
+            }
+        }
+        "show" => {
+            let Some(name) = rest.get(1) else {
+                eprintln!("用法: pace-forge preset show <名字>");
+                std::process::exit(2);
+            };
+            let Some(p) = presets::get(&list, name) else {
+                eprintln!("没有这个预设：{name}");
+                std::process::exit(1);
+            };
+            match serde_json::to_string_pretty(p) {
+                Ok(j) => println!("{j}"),
+                Err(e) => {
+                    eprintln!("序列化失败: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        "save" => {
+            let Some(name) = rest.get(1) else {
+                eprintln!(
+                    "用法: pace-forge preset save <名字> [--distance K] [--duration M] [--mode stadium] [--lane N] [--path p.json] [--no-roads] [--alt 245-306]"
+                );
+                std::process::exit(2);
+            };
+            let flag = |key: &str| -> Option<String> {
+                rest.iter()
+                    .position(|a| a == key)
+                    .and_then(|i| rest.get(i + 1).cloned())
+            };
+            let num = |key: &str, default: f64| -> f64 {
+                match flag(key) {
+                    None => default,
+                    Some(raw) => match raw.parse::<f64>() {
+                        Ok(v) if v.is_finite() => v,
+                        _ => {
+                            eprintln!("参数错误：{key} 「{raw}」不是有效数字");
+                            std::process::exit(2);
+                        }
+                    },
+                }
+            };
+            // 已有同名预设时，未给出的字段沿用旧值（只改一个参数不用重填全份）。
+            let old = presets::get(&list, name).cloned();
+            let points = match flag("--path") {
+                Some(path) => match load_points_file(&path) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("读手绘轨迹失败: {e}");
+                        std::process::exit(1);
+                    }
+                },
+                None => old.as_ref().map(|p| p.points.clone()).unwrap_or_default(),
+            };
+            let alt = flag("--alt").map(|raw| parse_alt_range(&raw));
+            let preset = Preset {
+                name: name.clone(),
+                distance_km: num("--distance", old.as_ref().map_or(2.0, |p| p.distance_km)),
+                duration_min: num("--duration", old.as_ref().map_or(12.0, |p| p.duration_min)),
+                mode: flag("--mode")
+                    .or_else(|| old.as_ref().map(|p| p.mode.clone()))
+                    .unwrap_or_else(|| "route".into()),
+                lane: flag("--lane").and_then(|v| v.parse::<i64>().ok()),
+                alt_min: alt
+                    .map(|(lo, _)| lo)
+                    .or(old.as_ref().and_then(|p| p.alt_min)),
+                alt_max: alt
+                    .map(|(_, hi)| hi)
+                    .or(old.as_ref().and_then(|p| p.alt_max)),
+                points,
+                prefer_roads: if rest.iter().any(|a| a == "--no-roads") {
+                    false
+                } else {
+                    old.as_ref().is_none_or(|p| p.prefer_roads)
+                },
+            };
+            match presets::upsert(&mut list, preset) {
+                Ok(existed) => {
+                    save_or_exit(&list);
+                    println!("{}预设：{name}", if existed { "已更新" } else { "已保存" });
+                }
+                Err(e) => {
+                    eprintln!("保存失败: {}", e.message());
+                    std::process::exit(2);
+                }
+            }
+        }
+        "rm" => {
+            let Some(name) = rest.get(1) else {
+                eprintln!("用法: pace-forge preset rm <名字>");
+                std::process::exit(2);
+            };
+            if presets::remove(&mut list, name) {
+                save_or_exit(&list);
+                println!("已删除预设：{name}");
+            } else {
+                eprintln!("没有这个预设：{name}");
+                std::process::exit(1);
+            }
+        }
+        "reverse" => {
+            let Some(name) = rest.get(1) else {
+                eprintln!("用法: pace-forge preset reverse <名字>");
+                std::process::exit(2);
+            };
+            let Some(slot) = list.iter_mut().find(|p| p.name == *name) else {
+                eprintln!("没有这个预设：{name}");
+                std::process::exit(1);
+            };
+            if presets::reverse_in_place(slot) {
+                save_or_exit(&list);
+                println!(
+                    "已反向：{name}（{} 个手绘点首尾互换）",
+                    list.iter()
+                        .find(|p| p.name == *name)
+                        .map_or(0, |p| p.points.len())
+                );
+            } else {
+                eprintln!("预设「{name}」没有手绘轨迹，方向由规划器决定，无法反向");
+                std::process::exit(2);
+            }
+        }
+        other => {
+            eprintln!("未知子命令：{other}\n用法: pace-forge preset list|show|save|rm|reverse");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// 读 `[[lat,lng], ...]` 的手绘轨迹文件（BD-09，与预设同口径）。
+fn load_points_file(path: &str) -> Result<Vec<(f64, f64)>, std::string::String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let raw: Vec<(f64, f64)> =
+        serde_json::from_str(&text).map_err(|e| format!("{path} 不是 [[lat,lng],...]：{e}"))?;
+    if raw.len() < 2 {
+        return Err(format!("{path} 至少要 2 个点"));
+    }
+    Ok(raw)
+}
+
+/// `--alt 245-306` → `(245.0, 306.0)`。
+fn parse_alt_range(raw: &str) -> (f64, f64) {
+    let bad = || -> ! {
+        eprintln!("参数错误：--alt 「{raw}」应写成 下界-上界（如 245-306）");
+        std::process::exit(2);
+    };
+    let Some((lo, hi)) = raw.split_once('-') else {
+        bad();
+    };
+    match (lo.parse::<f64>(), hi.parse::<f64>()) {
+        (Ok(a), Ok(b)) if a.is_finite() && b.is_finite() && b >= a => (a, b),
+        _ => bad(),
+    }
+}
+
+/// 按名字取预设，取不到直接退出（CLI 口径：参数错 = 退出码 2）。
+fn load_preset_or_exit(name: &str) -> pace_forge::presets::Preset {
+    match pace_forge::presets::load() {
+        Ok(list) => {
+            if let Some(p) = pace_forge::presets::get(&list, name) {
+                p.clone()
+            } else {
+                eprintln!("没有这个预设：{name}（先 pace-forge preset list 看看）");
+                std::process::exit(2);
+            }
+        }
+        Err(e) => {
+            eprintln!("读预设失败: {}", e.message());
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `pace-forge run --preset <名字>`：距离/时长/轨迹/跑法整份取自预设。
+fn do_run_preset(preset: &pace_forge::presets::Preset, yes: bool) {
+    println!(
+        "预设「{}」：{:.2} km / {:.0} 分钟 / {} / {} 个手绘点",
+        preset.name,
+        preset.distance_km,
+        preset.duration_min,
+        preset.mode,
+        preset.points.len()
+    );
+    run_with_preset(
+        preset.distance_km,
+        preset.duration_min,
+        None,
+        yes,
+        None,
+        Some(preset),
+    );
+}
+
 fn do_backup(rest: &[String]) {
     use pace_forge::backup;
     let sub = rest.first().map_or("", std::string::String::as_str);
@@ -1782,6 +2027,19 @@ fn run_with_start(
     yes: bool,
     free_sport: Option<i32>,
 ) {
+    run_with_preset(dist_km, dur_min, start_at, yes, free_sport, None);
+}
+
+/// 同 [`run_with_start`]，但可以带一份预设：手绘轨迹、是否优先走道路、操场开关
+/// 与海拔区间都从预设里取；距离/时长仍用调用方给的（补跑路径会覆盖它们）。
+fn run_with_preset(
+    dist_km: f64,
+    dur_min: f64,
+    start_at: Option<i64>,
+    yes: bool,
+    free_sport: Option<i32>,
+    preset: Option<&pace_forge::presets::Preset>,
+) {
     use pace_forge::api::{flow, session};
 
     let sess = session::load_session();
@@ -1822,7 +2080,7 @@ fn run_with_start(
         distance_m: dist_km * 1000.0,
         duration_sec: (dur_min * 60.0).round() as i64,
         start_at_ms: start_at,
-        custom_path: None,
+        custom_path: preset.and_then(|p| (!p.points.is_empty()).then(|| p.points.clone())),
         sport_type: free_sport.unwrap_or(1),
         free_run: free_sport.is_some(),
         // 户外跑没有服务端时间窗口；记分跑(runMode=1)有，脚本跑容易被 11016 挡掉。
@@ -1833,7 +2091,12 @@ fn run_with_start(
             cfg.run.run_mode
         },
         sample_step_m: cfg.run.step_m,
-        prefer_stadium: cfg.run.prefer_stadium,
+        prefer_stadium: preset.map_or(cfg.run.prefer_stadium, |p| p.mode == "stadium"),
+        prefer_roads: preset.is_none_or(|p| p.prefer_roads),
+        alt_range: preset.and_then(|p| match (p.alt_min, p.alt_max) {
+            (Some(lo), Some(hi)) => Some((lo, hi)),
+            _ => None,
+        }),
         ..Default::default()
     };
 

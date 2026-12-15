@@ -21,6 +21,7 @@
 - **[行为变化]** 步频回归按 2026-12 设备重标定：默认系数 34.4/44.5 → 65.4/37.4（9'50" 处 129 步/分、步幅 0.79m 对得上），老设备口径用 `PACE_CAD_INTERCEPT=34.4` / `PACE_CAD_SLOPE=44.5` 恢复；步态改成全程一条公式（不再分回归段/慢速段），慢走按 0.5m 步幅封底反解步频。同样来自 @r3vonutto-g 的实测标定。
 - **[行为变化]** GPS 掉点改成 splitmix64 哈希挑选：旧的「黄金比例常数 × 序号」排序是近似等距的格点（每隔 6 个点落一次），本身就是规律特征；掉点比例按 2026-12 记录收到 1%（3/298 点）。
 - `pace-forge backup export|import`：换机搬家用的一次性迁移包（`pace-forge-backup-v1:` 前缀，AES-128-CBC + HMAC-SHA256，10 万轮 SHA-256 KDF）。带账号库（密码在导入时用新机器密钥重封）、每个账号的设备号与机型、手绘禁区与出口代理（凭据不带走）。**先写设备号**再重建账号库，换机不再因为漏拷 `.pace-forge-device-id` 撞 `10121` 锁号。思路取自 Lvaxy-dup 的 fork。
+- `pace-forge preset list|show|save|rm|reverse` 与 `run --preset <名字>`：把常跑的路线（距离、时长、跑法、道次、海拔区间、手绘轨迹）存成一条预设，最多 50 条；同名保存只覆盖给出的参数，`reverse` 把同一条手绘轨迹倒过来跑，用来避开车头方向一致造成的同向重合。存在 `~/.pace-forge/presets.json`。思路取自 Lvaxy-dup 的 fork。
 - `PACE_CHECK_DUMP=<path>`：`pace-forge check` 逐点导出 `t_sec / dd_m / speed / cadence / stride_m`，另写一份 `.buckets.csv`（逐 10 秒桶的里程与步数），离线对真机图用。
 
 ### 修复
