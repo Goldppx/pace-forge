@@ -14,7 +14,7 @@ export default defineConfig({
     // One jsdom per worker instead of per file: the per-file setup dominated
     // the runtime (45s of a 47s run).
     pool: 'vmThreads',
-    include: ['test/**/*.test.ts'],
+    include: ['test/**/*.test.{ts,tsx}'],
     restoreMocks: true,
   },
 });

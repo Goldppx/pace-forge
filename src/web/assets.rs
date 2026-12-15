@@ -194,6 +194,24 @@ mod tests {
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src"));
     }
 
+    /// 外壳三件套必须挂在 Layout 上：页面崩了只塌一块、后端失联要看得见、
+    /// 命令面板有全局入口。少了任何一个，界面都会退回到「白屏 / 假在线」。
+    #[test]
+    fn shell_mounts_resilience_guards() {
+        let layout = include_str!("../../web/src/components/Layout.tsx");
+        for needle in [
+            "<ErrorBoundary",
+            "<ConnectionBanner",
+            "<CommandPalette",
+            "e.key.toLowerCase() === 'k'",
+        ] {
+            assert!(layout.contains(needle), "Layout 缺少 {needle}");
+        }
+        let boundary = include_str!("../../web/src/components/ErrorBoundary.tsx");
+        assert!(boundary.contains("getDerivedStateFromError"));
+        assert!(boundary.contains("componentDidCatch"));
+    }
+
     /// 主题开关：本地选择优先，其次跟随系统；切换后持久化并继续监听系统变化。
     #[test]
     fn theme_switch_persists_choice_and_follows_system() {

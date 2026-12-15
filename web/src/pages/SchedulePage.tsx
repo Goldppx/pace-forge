@@ -3,6 +3,7 @@ import { CalendarClock, Play, RefreshCw, SkipForward, Wand2 } from 'lucide-react
 import { useEffect, useState } from 'react';
 import { api } from '@/api/client';
 import type { SchedulePlan } from '@/api/types';
+import { ScheduleTimeline } from '@/components/ScheduleTimeline';
 import { Badge, Button, Card, EmptyState, Spinner, useToast } from '@/components/ui';
 
 const STATUS_TONE: Record<string, 'neutral' | 'success' | 'warn' | 'danger' | 'info'> = {
@@ -153,6 +154,13 @@ export function SchedulePage() {
           计划文件读取失败：{data.loadError}（自动调度已暂停，修好文件后刷新）
         </Card>
       ) : null}
+
+      <ScheduleTimeline
+        plans={plans}
+        window={data.commonWindow}
+        gapMin={gapMin}
+        today={data.today}
+      />
 
       <Card className="p-3">
         <div className="flex flex-wrap items-end gap-3">

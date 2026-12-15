@@ -3,6 +3,7 @@ import {
   Activity,
   CalendarClock,
   ChevronDown,
+  Command as CommandIcon,
   Globe,
   House,
   LogOut,
@@ -24,7 +25,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '@/api/client';
 import type { AccountItem } from '@/api/types';
+import { CommandPalette } from '@/components/CommandPalette';
+import { ConnectionBanner } from '@/components/ConnectionBanner';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button, cn, useToast } from '@/components/ui';
+import type { Command } from '@/lib/command';
 import { useTheme } from '@/lib/theme';
 import { formatCooldown, useLiveCooldown } from '@/lib/useCooldown';
 
@@ -56,6 +61,7 @@ export function Layout() {
   const [search, setSearch] = useState('');
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const { data: overview } = useQuery({
     queryKey: ['overview'],
@@ -91,6 +97,17 @@ export function Layout() {
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const isActive = (to: string) =>
     to === '/'
@@ -140,6 +157,66 @@ export function Layout() {
     toast.push('静默冷却已结束，当前账号可以提交新记录', 'success');
     void queryClient.invalidateQueries({ queryKey: ['overview'] });
   });
+
+  const commands = useMemo<Command[]>(() => {
+    const pages: Command[] = NAV.map((item) => ({
+      id: `nav:${item.key}`,
+      label: item.label,
+      group: '页面',
+      keywords: `${item.key} ${item.to}`,
+      run: () => navigate(item.to),
+    }));
+    const actions: Command[] = [
+      {
+        id: 'act:refresh',
+        label: '刷新全部数据',
+        group: '动作',
+        keywords: 'refresh shuaxin',
+        run: () => void handleGlobalRefresh(),
+      },
+      {
+        id: 'act:theme',
+        label: resolved === 'dark' ? '切到浅色外观' : '切到深色外观',
+        group: '动作',
+        keywords: 'theme dark light zhuti',
+        run: () => setMode(resolved === 'dark' ? 'light' : 'dark'),
+      },
+      {
+        id: 'act:add-account',
+        label: '添加账号',
+        group: '动作',
+        keywords: 'add account tianjia',
+        run: () => navigate('/accounts?create=1'),
+      },
+      {
+        id: 'act:spread',
+        label: '去定时任务重排今天',
+        group: '动作',
+        keywords: 'schedule spread fensan',
+        run: () => navigate('/schedule'),
+      },
+      {
+        id: 'act:logout',
+        label: '退出当前账号',
+        group: '动作',
+        hint: '只结束上游会话',
+        keywords: 'logout tuichu',
+        run: () => void handleLogout(),
+      },
+    ];
+    const switchers: Command[] = accounts
+      .filter((a) => !a.current)
+      .slice(0, 12)
+      .map((a) => ({
+        id: `switch:${a.id}`,
+        label: `切到 ${a.label}`,
+        group: '账号',
+        hint: a.school,
+        keywords: `${a.username} ${a.school} ${a.label}`,
+        run: () => void handleQuickSwitch(a),
+      }));
+    return [...pages, ...actions, ...switchers];
+  }, [accounts, navigate, resolved, setMode, handleGlobalRefresh, handleLogout, handleQuickSwitch]);
 
   const sidebarContent = (isCompact: boolean) => (
     <div className="flex h-full flex-col">
@@ -463,6 +540,18 @@ export function Layout() {
               <Button
                 variant="outline"
                 size="sm"
+                onClick={() => setPaletteOpen(true)}
+                title="命令面板（Ctrl/⌘ + K）"
+              >
+                <CommandIcon className="size-3.5" />
+                <span className="hidden sm:inline">命令</span>
+                <kbd className="hidden rounded border border-[var(--border)] px-1 text-[10px] text-[var(--muted)] sm:inline">
+                  ⌘K
+                </kbd>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() => void handleGlobalRefresh()}
                 disabled={refreshing}
               >
@@ -485,14 +574,24 @@ export function Layout() {
             </div>
           </header>
 
+          <ConnectionBanner />
+
           {/* Content Scroll Area */}
           <main className="thin-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
             <div className="mx-auto w-full max-w-6xl p-4 sm:p-6 lg:p-8">
-              <Outlet />
+              <ErrorBoundary resetKey={location.pathname}>
+                <Outlet />
+              </ErrorBoundary>
             </div>
           </main>
         </div>
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        commands={commands}
+      />
     </div>
   );
 }

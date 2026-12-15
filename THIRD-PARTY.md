@@ -109,7 +109,7 @@ Leaflet 不再从 CDN 拉取：外链被拦时控制台会整页静默失效（#
 
 控制台前端走 pnpm + Vite 构建（`web/`）。引入 Node 构建链的建议来自 #86，由 @AptS-1547 提出：
 
-- vite / esbuild / typescript / vitest / biome 仅为 devDependency，构建期使用；
+- vite / esbuild / typescript / vitest / biome / @testing-library/react 仅为 devDependency，构建与测试期使用；
   产物是压缩后的自有代码与上一节列出的运行时依赖；
 - `web/dist` 为构建产物随仓库提交（供 `rust-embed` 嵌入），CI 重新构建并 diff
   钉住一致性；运行时依赖的许可义务由上一节覆盖。
