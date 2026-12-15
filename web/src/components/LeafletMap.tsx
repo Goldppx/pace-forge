@@ -2,7 +2,13 @@ import type * as Leaflet from 'leaflet';
 import { useEffect, useRef } from 'react';
 import type { CheckpointItem, FenceItem } from '@/api/types';
 import { cn } from '@/components/ui';
-import type { CoordLatLng } from '@/lib/geo';
+import {
+  buildFitKey,
+  type CoordLatLng,
+  computeFitTargets,
+  fenceRingsGcj,
+  isValidCoord,
+} from '@/lib/geo';
 
 export interface LeafletMapProps {
   className?: string;
@@ -25,19 +31,22 @@ export interface LeafletMapProps {
 // 不用某个学校的坐标——那会让所有未填坐标的用户以为自己的定位就在那儿。
 const DEFAULT_MAP_CENTER: CoordLatLng = [35.0, 105.0];
 const DEFAULT_MAP_ZOOM = 4;
+const EMPTY_CHECKPOINTS: CheckpointItem[] = [];
+const EMPTY_COORDS: CoordLatLng[] = [];
+const EMPTY_POLYS: CoordLatLng[][] = [];
 
 export function LeafletMap({
   className,
   heightClass = 'h-[420px]',
   fence,
-  checkpoints = [],
-  track = [],
+  checkpoints = EMPTY_CHECKPOINTS,
+  track = EMPTY_COORDS,
   showTrack = true,
   startAnchor,
   endAnchor,
-  drawnPoints = [],
-  blockers = [],
-  activeBlocker = [],
+  drawnPoints = EMPTY_COORDS,
+  blockers = EMPTY_POLYS,
+  activeBlocker = EMPTY_COORDS,
   playbackPoint,
   interactionMode = 'none',
   onMapClick,
@@ -47,26 +56,29 @@ export function LeafletMap({
   const layerGroupRef = useRef<Leaflet.LayerGroup | null>(null);
   const playbackRef = useRef<Leaflet.CircleMarker | null>(null);
   // 手绘轨迹单独一层：5000 个点时每个新点都 clearLayers() 重建整组，
-  // 逐点卡顿、视角被反复拉回。这里只 setLatLngs 更新这一条线。
+  // 逐点卡顿。这里只 setLatLngs 更新这一条线，不进主 effect。
   const drawnRef = useRef<{
     line: Leaflet.Polyline | null;
     head: Leaflet.CircleMarker | null;
   }>({ line: null, head: null });
-  // 上次 fit 的「形状指纹」：形状没变就不重新 fit，避免输入时视角被拽走。
-  const fitKeyRef = useRef<string>('');
   const clickHandlerRef = useRef(onMapClick);
   const modeRef = useRef(interactionMode);
+  const lastFitKeyRef = useRef<string>('');
+  const initAnchorRef = useRef(startAnchor);
 
   clickHandlerRef.current = onMapClick;
   modeRef.current = interactionMode;
 
   useEffect(() => {
     const L = window.L;
-    if (!containerRef.current || !L || mapRef.current) return;
+    const container = containerRef.current;
+    if (!container || !L || mapRef.current) return;
 
-    const map = L.map(containerRef.current, {
-      center: startAnchor ?? DEFAULT_MAP_CENTER,
-      zoom: startAnchor ? 16 : DEFAULT_MAP_ZOOM,
+    const initAnchor = initAnchorRef.current;
+    const hasInitAnchor = Boolean(initAnchor && isValidCoord(initAnchor[0], initAnchor[1]));
+    const map = L.map(container, {
+      center: hasInitAnchor && initAnchor ? initAnchor : DEFAULT_MAP_CENTER,
+      zoom: hasInitAnchor ? 16 : DEFAULT_MAP_ZOOM,
       zoomControl: true,
     });
 
@@ -97,13 +109,33 @@ export function LeafletMap({
       }
     });
 
+    // 只在容器尺寸真正变化时再通知 Leaflet 重算布局，避免每次数据刷新都触发视角抽动
+    let lastW = container.clientWidth;
+    let lastH = container.clientHeight;
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver((entries) => {
+        const rect = entries[0]?.contentRect;
+        if (!rect) return;
+        const w = Math.round(rect.width);
+        const h = Math.round(rect.height);
+        if (w > 0 && h > 0 && (w !== lastW || h !== lastH)) {
+          lastW = w;
+          lastH = h;
+          map.invalidateSize({ pan: false });
+        }
+      });
+      ro.observe(container);
+    }
+
     return () => {
+      ro?.disconnect();
       map.remove();
       mapRef.current = null;
       layerGroupRef.current = null;
       playbackRef.current = null;
       drawnRef.current = { line: null, head: null };
-      fitKeyRef.current = '';
+      lastFitKeyRef.current = '';
     };
   }, []);
 
@@ -120,19 +152,12 @@ export function LeafletMap({
     if (!L || !map || !group) return;
 
     group.clearLayers();
-    const fitTargets: CoordLatLng[] = [];
+    const fenceRings = fenceRingsGcj(fence);
+    const cpCoords: CoordLatLng[] = [];
 
     // 围栏多边形（优先 GCJ-02）
     if (fence) {
-      const rings: CoordLatLng[][] =
-        fence.allPolygonsGcj && fence.allPolygonsGcj.length > 0
-          ? fence.allPolygonsGcj
-          : fence.ringGcj && fence.ringGcj.length >= 3
-            ? [fence.ringGcj]
-            : fence.ring && fence.ring.length >= 3
-              ? [fence.ring]
-              : [];
-      for (const ring of rings) {
+      for (const ring of fenceRings) {
         L.polygon(ring, {
           color: '#10b981',
           weight: 2,
@@ -142,7 +167,6 @@ export function LeafletMap({
         })
           .bindTooltip(fence.name || '校区围栏')
           .addTo(group);
-        if (fitTargets.length === 0) fitTargets.push(...ring);
       }
     }
 
@@ -188,7 +212,7 @@ export function LeafletMap({
       })
         .bindTooltip(`${cp.name || `点位 #${cp.index ?? idx + 1}`}${isMust ? '（必经）' : ''}`)
         .addTo(group);
-      fitTargets.push([lat, lng]);
+      cpCoords.push([lat, lng]);
     });
 
     // 轨迹线
@@ -214,7 +238,6 @@ export function LeafletMap({
       })
         .bindTooltip('终点')
         .addTo(group);
-      fitTargets.push(...track);
     }
 
     // 起点 / 终点锚点
@@ -229,7 +252,6 @@ export function LeafletMap({
       })
         .bindTooltip('定位锚点 / 起点')
         .addTo(group);
-      fitTargets.push(startAnchor);
     }
     if (endAnchor) {
       L.circleMarker(endAnchor, {
@@ -240,32 +262,32 @@ export function LeafletMap({
       })
         .bindTooltip('自定义终点')
         .addTo(group);
-      fitTargets.push(endAnchor);
     }
 
-    const fitKey = [
-      fence?.name ?? '',
-      track.length > 0 ? 'track' : '',
-      String(checkpoints.length),
-      startAnchor ? 's' : '',
-      endAnchor ? 'e' : '',
-      String(blockers.length),
-    ].join('|');
-    if (interactionMode === 'none' && fitKey !== fitKeyRef.current) {
-      fitKeyRef.current = fitKey;
+    const fitTargets = computeFitTargets({
+      fenceRings,
+      checkpoints: cpCoords,
+      track,
+      showTrack,
+      startAnchor,
+      endAnchor,
+    });
+    const fitKey = buildFitKey(fitTargets);
+
+    // 仅在几何视野指纹实际变化时调整缩放，防止按钮 loading / Toast / 表单编辑触发地图抽动
+    if (interactionMode === 'none' && fitKey !== lastFitKeyRef.current) {
+      lastFitKeyRef.current = fitKey;
       if (fitTargets.length >= 2) {
         const bounds = L.latLngBounds(fitTargets);
         if (bounds.isValid()) {
-          map.fitBounds(bounds, { padding: [24, 24], maxZoom: 17 });
+          map.fitBounds(bounds, { padding: [24, 24], maxZoom: 17, animate: false });
         }
       } else if (fitTargets.length === 1) {
-        map.setView(fitTargets[0], 16);
+        map.setView(fitTargets[0], 16, { animate: false });
       } else {
-        map.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
+        map.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM, { animate: false });
       }
     }
-
-    window.setTimeout(() => map.invalidateSize(), 60);
   }, [
     fence,
     checkpoints,

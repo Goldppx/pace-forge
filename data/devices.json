@@ -15,6 +15,7 @@
     "mt6983":    {"soc": "MT6983", "name": "天玑 9000", "vendor": "MediaTek"},
     "mt6985":    {"soc": "MT6985", "name": "天玑 9200", "vendor": "MediaTek"},
     "mt6989":    {"soc": "MT6989", "name": "天玑 9300", "vendor": "MediaTek"},
+    "mt6991":    {"soc": "MT6991", "name": "天玑 9400", "vendor": "MediaTek"},
     "mt6833":    {"soc": "MT6833", "name": "天玑 700", "vendor": "MediaTek"},
     "mt6877":    {"soc": "MT6877", "name": "天玑 900", "vendor": "MediaTek"},
     "mt6789":    {"soc": "MT6789", "name": "Helio G99", "vendor": "MediaTek"}

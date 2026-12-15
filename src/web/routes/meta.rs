@@ -352,6 +352,36 @@ pub(crate) fn handle_device_put(
 /// 只改 `cpuModel`，**不动设备号**（换 `device_id` 会撞 `10121` 锁号）。
 /// `all=true` 给账号池里每个账号分配互不重复的机型，避免多账号同机型成片；
 /// `onlyUnbound` 默认跳过已经绑过真机的账号。挑选按 `scope + 时间盐` 哈希，
+/// 构造「一键自动配机型」候选池：每一项都保证能解析出真实 `SoC`（绝不产出 `arm64-v8a`）。
+///
+/// 优先收内置 `models` 中已核验带平台映射的机型，再补充 `platforms` 表的公开芯片平台代号
+/// （`resolve_cpu_model` 支持直接填平台代号，例如 `kalama` → `SM8550`），避免从仅有名称、
+/// 不含芯片字段的官方目录挑出无法解析 `SoC` 的机型导致 `onlyUnbound` 反复覆盖。
+fn auto_device_pool() -> Vec<(String, String, String)> {
+    use crate::api::{client, device_table};
+
+    let mut pool: Vec<(String, String, String)> = Vec::new();
+    for (code, m) in &device_table::table().models {
+        if client::resolve_cpu_model(Some(code)) == device_table::ABI_FALLBACK {
+            continue;
+        }
+        let (name, brand) = match device_table::catalog_lookup(code) {
+            Some(e) => (e.name.clone(), e.brand.clone()),
+            None => (code.clone(), m.brand.clone()),
+        };
+        pool.push((code.clone(), name, brand));
+    }
+    for (plat, soc, name, vendor) in device_table::platforms() {
+        if soc == device_table::ABI_FALLBACK {
+            continue;
+        }
+        let label = if name.is_empty() { soc } else { name };
+        pool.push((plat, label, vendor));
+    }
+    pool
+}
+
+/// 自动给当前账号或全部未绑定账号分配不撞机的芯片平台 / 真机机型。
 /// 同一账号连点两次会换一台，多账号之间不会撞。
 pub(crate) fn handle_device_auto(
     request: tiny_http::Request,
@@ -370,27 +400,16 @@ pub(crate) fn handle_device_auto(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| u64::try_from(d.as_millis()).unwrap_or(1));
 
-    // 候选池：面板推荐的那批主流真机；不够再退回整个目录。
-    let pool: Vec<(String, device_table::CatalogEntry)> = {
-        let mut p = device_table::suggested(64);
-        if p.len() < 8 {
-            p = device_table::catalog()
-                .iter()
-                .take(64)
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-        }
-        p
-    };
+    let pool = auto_device_pool();
     if pool.is_empty() {
         return json_err(request, "内置机型库为空，无法自动匹配");
     }
     let pick = |scope: &str, nonce: u64, taken: &[String]| -> Option<(String, String, String)> {
-        let free: Vec<&(String, device_table::CatalogEntry)> = pool
+        let free: Vec<&(String, String, String)> = pool
             .iter()
-            .filter(|(m, _)| !taken.iter().any(|x| x.eq_ignore_ascii_case(m)))
+            .filter(|(m, _, _)| !taken.iter().any(|x| x.eq_ignore_ascii_case(m)))
             .collect();
-        let candidates: Vec<&(String, device_table::CatalogEntry)> = if free.is_empty() {
+        let candidates: Vec<&(String, String, String)> = if free.is_empty() {
             pool.iter().collect()
         } else {
             free
@@ -402,8 +421,8 @@ pub(crate) fn handle_device_auto(
         let d = h.finalize();
         let raw = u64::from_le_bytes([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]);
         let idx = usize::try_from(raw % candidates.len() as u64).unwrap_or(0);
-        let (model, entry) = candidates[idx];
-        Some((model.clone(), entry.name.clone(), entry.brand.clone()))
+        let (model, name, brand) = candidates[idx];
+        Some((model.clone(), name.clone(), brand.clone()))
     };
     let cpu_of = |model: &str| client::resolve_cpu_model(Some(model));
 
@@ -578,4 +597,24 @@ pub(crate) fn handle_netcheck(request: tiny_http::Request) -> Result<(), Error> 
         request,
         json!({"allOk": all_ok, "hint": hint, "items": items, "version": crate::VERSION}),
     )
+}
+
+#[cfg(test)]
+mod auto_device_tests {
+    use super::auto_device_pool;
+    use crate::api::{client, device_table};
+
+    #[test]
+    fn auto_device_pool_always_resolves_real_soc() {
+        let pool = auto_device_pool();
+        assert!(pool.len() >= 10, "候选池应至少覆盖内置主流芯片平台");
+        for (model, _, _) in &pool {
+            let cpu = client::resolve_cpu_model(Some(model));
+            assert_ne!(
+                cpu,
+                device_table::ABI_FALLBACK,
+                "候选 {model} 解析出了 ABI 兜底，会导致自动分配反复覆盖"
+            );
+        }
+    }
 }

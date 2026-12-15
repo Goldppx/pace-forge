@@ -40,7 +40,15 @@ import type {
 import { LeafletMap } from '@/components/LeafletMap';
 import { PaceCurveChart } from '@/components/PaceCurveChart';
 import { Badge, Button, Card, cn, Modal, useToast } from '@/components/ui';
-import { type CoordLatLng, paceSamplesFromCoords, polylineLengthM, toGcj02 } from '@/lib/geo';
+import {
+  type CoordLatLng,
+  checkpointsCentroidGcj,
+  fenceAnchorGcj,
+  paceSamplesFromCoords,
+  polylineLengthM,
+  shouldAutoRelocateAnchor,
+  toGcj02,
+} from '@/lib/geo';
 
 function fmtPaceSec(secPerKm: number): string {
   if (!Number.isFinite(secPerKm) || secPerKm <= 0) return '—';
@@ -107,6 +115,7 @@ function normalizePlanIssues(
 // 提交时会以那一点为圆心规划，打卡点在几百上千公里外，直接报「装不下打卡点」。
 const DEFAULT_START_LAT = '';
 const DEFAULT_START_LNG = '';
+const EMPTY_COORDS: CoordLatLng[] = [];
 // 按账号隔离保存在 sessionStorage：同账号切页面保留，切账号自动切换/清空，关闭标签页自动清除；长久保存走「存为预设」
 const LEGACY_DRAFT_KEY = 'pace_forge_run_studio_draft_v1';
 const RUN_STUDIO_DRAFT_PREFIX = 'pace_forge_run_studio_draft_v2:';
@@ -244,7 +253,7 @@ export function RunStudioPage() {
   const [daysAgo, setDaysAgo] = useState(initialDraft.daysAgo ?? '0');
   const [agoMin, setAgoMin] = useState(initialDraft.agoMin ?? '60');
 
-  // 坐标与围栏（默认起跑地址：纬度 34.220931，经度 117.201678，GCJ-02）
+  // 坐标与围栏（默认按当前账号的围栏内部锚点或历史记录自动定位，GCJ-02）
   const [coordSys, setCoordSys] = useState<'gcj02' | 'bd09' | 'wgs84'>(
     initialDraft.coordSys === 'bd09' || initialDraft.coordSys === 'wgs84'
       ? initialDraft.coordSys
@@ -294,9 +303,6 @@ export function RunStudioPage() {
   const [runResult, setRunResult] = useState<RunResponse | null>(null);
   // 生成/提交完要把结果滚进视野：手机上结果卡片在页面最底下，不滚根本看不见。
   const planResultRef = useRef<HTMLDivElement | null>(null);
-  // 给地图一个稳定引用：`planResult?.coords ?? []` 每次渲染都是新数组，
-  // 会让 LeafletMap 每帧重绘整组图层。
-  const previewCoords = useMemo(() => planResult?.coords ?? [], [planResult]);
   const runResultRef = useRef<HTMLDivElement | null>(null);
   const skipFirstPlanScroll = useRef(Boolean(initialDraft.planResult));
   const [confirmState, setConfirmState] = useState<{
@@ -552,6 +558,63 @@ export function RunStudioPage() {
     return toGcj02(a, b, coordSys);
   }, [latStr, lngStr, coordSys]);
 
+  const startAnchorRef = useRef<CoordLatLng | null>(null);
+  startAnchorRef.current = startAnchor;
+  const fenceRef = useRef<FenceItem | null>(null);
+  fenceRef.current = fence;
+
+  // 切换账号或首次进入刷跑中心时，按当前账号的围栏内部锚点（或无围栏校区的历史记录坐标）自动定位起点；
+  // 若当前起点已落在本校任一围栏附近（<= 1.5km），则完整保留用户手动选定的点位。
+  useEffect(() => {
+    if (!currentAccountId || hydratedAccountId !== currentAccountId) return;
+    if (sportType !== '1') return;
+
+    const list = fencesData?.fences;
+    if (Array.isArray(list) && list.length > 0) {
+      const current = startAnchorRef.current;
+      const nearbyIdx = current
+        ? list.findIndex((item) => {
+            const anchor = fenceAnchorGcj(item);
+            return Boolean(anchor && !shouldAutoRelocateAnchor(current, anchor, 1500));
+          })
+        : -1;
+      if (nearbyIdx >= 0) {
+        if (!fenceRef.current) {
+          setFence(list[nearbyIdx]);
+          setSelectedFenceIdx(String(nearbyIdx));
+        }
+        return;
+      }
+      const fallbackIdx = list.findIndex((item) => Boolean(fenceAnchorGcj(item)));
+      if (fallbackIdx >= 0) {
+        const chosen = list[fallbackIdx];
+        const anchor = fenceAnchorGcj(chosen);
+        if (anchor) {
+          setFence(chosen);
+          setSelectedFenceIdx(String(fallbackIdx));
+          setCoordSys('gcj02');
+          setLatStr(anchor[0].toFixed(6));
+          setLngStr(anchor[1].toFixed(6));
+        }
+      }
+      return;
+    }
+
+    if (Array.isArray(list) && list.length === 0 && !startAnchorRef.current) {
+      const recAnchor = policyRecommend?.anchor;
+      if (
+        recAnchor &&
+        (recAnchor.source === 'history' || recAnchor.source === 'fence') &&
+        Number.isFinite(recAnchor.lat) &&
+        Number.isFinite(recAnchor.lng)
+      ) {
+        setCoordSys(recAnchor.coord || 'gcj02');
+        setLatStr(recAnchor.lat.toFixed(6));
+        setLngStr(recAnchor.lng.toFixed(6));
+      }
+    }
+  }, [currentAccountId, hydratedAccountId, sportType, fencesData, policyRecommend]);
+
   const handleSmartCoordInput = (raw: string, field: 'lat' | 'lng') => {
     // 支持直接粘贴高德/百度「117.20,34.22」或「34.22, 117.20」自动拆分
     const parts = raw
@@ -659,11 +722,19 @@ export function RunStudioPage() {
       }
       setNoRoads(!res.preferRoads);
       let switchedSpatial = false;
+      let switchedFree = false;
       if (res.recommendedMode === 'stadium_spatial' && sportType === '1' && routeMode !== 'draw') {
         setRouteMode('stadium_spatial');
         setEndLatStr('');
         setEndLngStr('');
         switchedSpatial = true;
+      } else if (
+        res.recommendedMode === 'free' &&
+        sportType === '1' &&
+        (routeMode === 'stadium' || routeMode === 'stadium_spatial')
+      ) {
+        setRouteMode('free');
+        switchedFree = true;
       }
       // 5. 坐标自动补全 / 经纬度填反纠正
       if (
@@ -677,7 +748,7 @@ export function RunStudioPage() {
         setLngStr(res.anchor.lng.toFixed(6));
       }
       toast.push(
-        `全维度智能配参完成：${res.distance} km · 配速 ${res.paceMin}~${res.paceMax}${switchedSpatial ? ' · 空间环序' : ''} · 海拔 ${res.altMin}~${res.altMax}m · ${res.whenMode === 'now' ? '现在开始' : `定时 ${res.atTime}`}`,
+        `全维度智能配参完成：${res.distance} km · 配速 ${res.paceMin}~${res.paceMax}${switchedSpatial ? ' · 空间环序' : switchedFree ? ' · 校园路网' : ''} · 海拔 ${res.altMin}~${res.altMax}m · ${res.whenMode === 'now' ? '现在开始' : `定时 ${res.atTime}`}`,
         'success',
       );
     } catch (err) {
@@ -754,7 +825,7 @@ export function RunStudioPage() {
     setRecommendInfo(null);
     setPlanResult(null);
     setRunResult(null);
-    toast.push(`已重置为默认配置（默认起点 ${DEFAULT_START_LAT}, ${DEFAULT_START_LNG}）`, 'info');
+    toast.push('已重置为默认配置（将按当前账号围栏或历史记录自动定位起点）', 'info');
   };
 
   const handleSavePreset = async () => {
@@ -847,8 +918,9 @@ export function RunStudioPage() {
     const chosen = list[Number(idxStr)];
     if (!chosen) return;
     setFence(chosen);
-    if (chosen.anchorGcj) {
-      const [lat, lng] = chosen.anchorGcj;
+    const anchor = fenceAnchorGcj(chosen);
+    if (anchor) {
+      const [lat, lng] = anchor;
       setCoordSys('gcj02');
       setLatStr(lat.toFixed(6));
       setLngStr(lng.toFixed(6));
@@ -873,7 +945,16 @@ export function RunStudioPage() {
         distance: dist,
       });
       if (res.fence) setFence(res.fence);
-      setCheckpoints(res.points || []);
+      const pts = res.points || [];
+      setCheckpoints(pts);
+      if (sportType === '1') {
+        const autoTarget = fenceAnchorGcj(res.fence) ?? checkpointsCentroidGcj(pts);
+        if (autoTarget && shouldAutoRelocateAnchor(startAnchor, autoTarget, 1500)) {
+          setCoordSys('gcj02');
+          setLatStr(autoTarget[0].toFixed(6));
+          setLngStr(autoTarget[1].toFixed(6));
+        }
+      }
       toast.push(`已获取 ${res.count} 个打卡点（锚点：${res.anchorFrom}）`, 'success');
     } catch (err) {
       toast.push(err instanceof Error ? err.message : '拉取围栏与点位失败', 'error');
@@ -1243,13 +1324,13 @@ export function RunStudioPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label
-                htmlFor="f-runstudiopage-1245"
+                htmlFor="f-runstudiopage-1326"
                 className="mb-1 block text-xs font-medium text-[var(--muted)]"
               >
                 跑法
               </label>
               <select
-                id="f-runstudiopage-1245"
+                id="f-runstudiopage-1326"
                 value={sportType}
                 onChange={(e) => setSportType(e.target.value as '1' | '4')}
                 className="h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--subtle)]/50 px-2.5 text-sm text-[var(--ink)]"
@@ -1260,13 +1341,13 @@ export function RunStudioPage() {
             </div>
             <div>
               <label
-                htmlFor="f-runstudiopage-1256"
+                htmlFor="f-runstudiopage-1337"
                 className="mb-1 block text-xs font-medium text-[var(--muted)]"
               >
                 路线模式
               </label>
               <select
-                id="f-runstudiopage-1256"
+                id="f-runstudiopage-1337"
                 value={routeMode}
                 onChange={(e) => {
                   const v = e.target.value as 'free' | 'stadium' | 'stadium_spatial' | 'draw';
@@ -1309,13 +1390,13 @@ export function RunStudioPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label
-                htmlFor="f-runstudiopage-1299"
+                htmlFor="f-runstudiopage-1380"
                 className="mb-1 block text-xs font-medium text-[var(--muted)]"
               >
                 基准距离 (km)
               </label>
               <input
-                id="f-runstudiopage-1299"
+                id="f-runstudiopage-1380"
                 type="number"
                 step="0.1"
                 min="0.5"
@@ -1328,13 +1409,13 @@ export function RunStudioPage() {
             {routeMode === 'stadium' ? (
               <div>
                 <label
-                  htmlFor="f-runstudiopage-1314"
+                  htmlFor="f-runstudiopage-1395"
                   className="mb-1 block text-xs font-medium text-[var(--muted)]"
                 >
                   跑道道次
                 </label>
                 <select
-                  id="f-runstudiopage-1314"
+                  id="f-runstudiopage-1395"
                   value={lane}
                   onChange={(e) => setLane(e.target.value)}
                   className="h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--subtle)]/50 px-2.5 text-sm"
@@ -1349,13 +1430,13 @@ export function RunStudioPage() {
             ) : (
               <div>
                 <label
-                  htmlFor="f-runstudiopage-1331"
+                  htmlFor="f-runstudiopage-1412"
                   className="mb-1 block text-xs font-medium text-[var(--muted)]"
                 >
                   时长 (分钟) {autoDur && <span className="text-[var(--brand-text)]">· 自动</span>}
                 </label>
                 <input
-                  id="f-runstudiopage-1331"
+                  id="f-runstudiopage-1412"
                   type="number"
                   step="0.5"
                   min="3"
@@ -1377,11 +1458,11 @@ export function RunStudioPage() {
                 配速区间 (分/km)
               </span>
               <label
-                htmlFor="f-runstudiopage-1355"
+                htmlFor="f-runstudiopage-1436"
                 className="flex cursor-pointer items-center gap-1.5 text-[var(--muted)]"
               >
                 <input
-                  id="f-runstudiopage-1355"
+                  id="f-runstudiopage-1436"
                   type="checkbox"
                   checked={autoDur}
                   onChange={(e) => setAutoDur(e.target.checked)}
@@ -1554,11 +1635,11 @@ export function RunStudioPage() {
             )}
 
             <label
-              htmlFor="f-runstudiopage-1528"
+              htmlFor="f-runstudiopage-1609"
               className="flex cursor-pointer items-center gap-2 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--muted)]"
             >
               <input
-                id="f-runstudiopage-1528"
+                id="f-runstudiopage-1609"
                 type="checkbox"
                 checked={naturalJitter}
                 onChange={(e) => setNaturalJitter(e.target.checked)}
@@ -1572,13 +1653,13 @@ export function RunStudioPage() {
           <div className="grid grid-cols-3 gap-2.5">
             <div>
               <label
-                htmlFor="f-runstudiopage-1542"
+                htmlFor="f-runstudiopage-1623"
                 className="mb-1 block text-[11px] text-[var(--muted)]"
               >
                 最低海拔 (m)
               </label>
               <input
-                id="f-runstudiopage-1542"
+                id="f-runstudiopage-1623"
                 type="number"
                 placeholder="如 40"
                 value={altMin}
@@ -1588,13 +1669,13 @@ export function RunStudioPage() {
             </div>
             <div>
               <label
-                htmlFor="f-runstudiopage-1552"
+                htmlFor="f-runstudiopage-1633"
                 className="mb-1 block text-[11px] text-[var(--muted)]"
               >
                 最高海拔 (m)
               </label>
               <input
-                id="f-runstudiopage-1552"
+                id="f-runstudiopage-1633"
                 type="number"
                 placeholder="如 60"
                 value={altMax}
@@ -1604,13 +1685,13 @@ export function RunStudioPage() {
             </div>
             <div>
               <label
-                htmlFor="f-runstudiopage-1562"
+                htmlFor="f-runstudiopage-1643"
                 className="mb-1 block text-[11px] text-[var(--muted)]"
               >
                 目标步数
               </label>
               <input
-                id="f-runstudiopage-1562"
+                id="f-runstudiopage-1643"
                 type="number"
                 placeholder="自动推算"
                 value={steps}
@@ -1625,13 +1706,13 @@ export function RunStudioPage() {
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label
-                  htmlFor="f-runstudiopage-1577"
+                  htmlFor="f-runstudiopage-1658"
                   className="mb-1 block text-xs font-medium text-[var(--muted)]"
                 >
                   起跑时刻
                 </label>
                 <select
-                  id="f-runstudiopage-1577"
+                  id="f-runstudiopage-1658"
                   value={whenMode}
                   onChange={(e) => setWhenMode(e.target.value as 'now' | 'at' | 'ago' | 'rand')}
                   className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--subtle)]/50 px-2 text-xs"
@@ -1645,13 +1726,13 @@ export function RunStudioPage() {
               {whenMode === 'at' && (
                 <div>
                   <label
-                    htmlFor="f-runstudiopage-1593"
+                    htmlFor="f-runstudiopage-1674"
                     className="mb-1 block text-xs text-[var(--muted)]"
                   >
                     时刻
                   </label>
                   <input
-                    id="f-runstudiopage-1593"
+                    id="f-runstudiopage-1674"
                     type="time"
                     value={atTime}
                     onChange={(e) => setAtTime(e.target.value)}
@@ -1662,13 +1743,13 @@ export function RunStudioPage() {
               {whenMode === 'ago' && (
                 <div>
                   <label
-                    htmlFor="f-runstudiopage-1604"
+                    htmlFor="f-runstudiopage-1685"
                     className="mb-1 block text-xs text-[var(--muted)]"
                   >
                     分钟前
                   </label>
                   <input
-                    id="f-runstudiopage-1604"
+                    id="f-runstudiopage-1685"
                     type="number"
                     min="1"
                     max="4320"
@@ -1681,13 +1762,13 @@ export function RunStudioPage() {
               {(whenMode === 'at' || whenMode === 'rand') && (
                 <div>
                   <label
-                    htmlFor="f-runstudiopage-1617"
+                    htmlFor="f-runstudiopage-1698"
                     className="mb-1 block text-xs text-[var(--muted)]"
                   >
                     几天前 (0=今天)
                   </label>
                   <input
-                    id="f-runstudiopage-1617"
+                    id="f-runstudiopage-1698"
                     type="number"
                     min="0"
                     max="3"
@@ -1733,13 +1814,13 @@ export function RunStudioPage() {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label
-                  htmlFor="f-runstudiopage-1663"
+                  htmlFor="f-runstudiopage-1744"
                   className="mb-1 block text-[11px] text-[var(--muted)]"
                 >
                   起点纬度 (lat)
                 </label>
                 <input
-                  id="f-runstudiopage-1663"
+                  id="f-runstudiopage-1744"
                   type="text"
                   inputMode="decimal"
                   placeholder="留空 = 用配置锚点（支持粘贴 经,纬）"
@@ -1753,13 +1834,13 @@ export function RunStudioPage() {
               </div>
               <div>
                 <label
-                  htmlFor="f-runstudiopage-1677"
+                  htmlFor="f-runstudiopage-1758"
                   className="mb-1 block text-[11px] text-[var(--muted)]"
                 >
                   起点经度 (lng)
                 </label>
                 <input
-                  id="f-runstudiopage-1677"
+                  id="f-runstudiopage-1758"
                   type="text"
                   inputMode="decimal"
                   placeholder="留空 = 用配置锚点"
@@ -1813,13 +1894,13 @@ export function RunStudioPage() {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label
-                  htmlFor="f-runstudiopage-1731"
+                  htmlFor="f-runstudiopage-1812"
                   className="mb-1 block text-[11px] text-[var(--muted)]"
                 >
                   终点纬度（高德 GCJ-02，可选）
                 </label>
                 <input
-                  id="f-runstudiopage-1731"
+                  id="f-runstudiopage-1812"
                   type="number"
                   step="0.000001"
                   placeholder="留空=闭环回起点"
@@ -1830,13 +1911,13 @@ export function RunStudioPage() {
               </div>
               <div>
                 <label
-                  htmlFor="f-runstudiopage-1744"
+                  htmlFor="f-runstudiopage-1825"
                   className="mb-1 block text-[11px] text-[var(--muted)]"
                 >
                   终点经度（高德 GCJ-02，可选）
                 </label>
                 <input
-                  id="f-runstudiopage-1744"
+                  id="f-runstudiopage-1825"
                   type="number"
                   step="0.000001"
                   placeholder="留空=闭环回起点"
@@ -1867,11 +1948,11 @@ export function RunStudioPage() {
             )}
 
             <label
-              htmlFor="f-runstudiopage-1777"
+              htmlFor="f-runstudiopage-1858"
               className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]"
             >
               <input
-                id="f-runstudiopage-1777"
+                id="f-runstudiopage-1858"
                 type="checkbox"
                 checked={noRoads}
                 onChange={(e) => setNoRoads(e.target.checked)}
@@ -1926,11 +2007,11 @@ export function RunStudioPage() {
 
             <div className="flex flex-wrap items-center gap-2">
               <label
-                htmlFor="f-runstudiopage-1832"
+                htmlFor="f-runstudiopage-1913"
                 className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--muted)]"
               >
                 <input
-                  id="f-runstudiopage-1832"
+                  id="f-runstudiopage-1913"
                   type="checkbox"
                   checked={showPreviewTrack}
                   onChange={(e) => setShowPreviewTrack(e.target.checked)}
@@ -2035,7 +2116,7 @@ export function RunStudioPage() {
             heightClass="h-[320px] min-h-[260px] sm:h-[420px] lg:h-[500px] lg:flex-1"
             fence={fence}
             checkpoints={checkpoints}
-            track={previewCoords}
+            track={planResult?.coords ?? EMPTY_COORDS}
             showTrack={showPreviewTrack}
             startAnchor={startAnchor}
             endAnchor={endAnchor}
@@ -2383,13 +2464,13 @@ export function RunStudioPage() {
         <div className="space-y-4">
           <div>
             <label
-              htmlFor="f-runstudiopage-2285"
+              htmlFor="f-runstudiopage-2366"
               className="mb-1 block text-xs font-medium text-[var(--muted)]"
             >
               预设名称
             </label>
             <input
-              id="f-runstudiopage-2285"
+              id="f-runstudiopage-2366"
               value={presetName}
               onChange={(e) => setPresetName(e.target.value)}
               placeholder="如：东区操场 2km / 南门环线"

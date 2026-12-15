@@ -723,6 +723,41 @@ fn check_self_crossing(c: &Check, issues: &mut Vec<Issue>) {
     }
 }
 
+/// 单圈几何折线是否存在任意严格自交（用于校验未加多圈前的基环是否为简单闭合曲线）。
+#[must_use]
+pub(crate) fn has_any_proper_crossing(pts: &[(f64, f64)]) -> bool {
+    if pts.len() < 4 {
+        return false;
+    }
+    let n = pts.len() - 1;
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[i + 1]);
+        if a == b {
+            continue;
+        }
+        let (ax0, ax1) = (a.0.min(b.0), a.0.max(b.0));
+        let (ay0, ay1) = (a.1.min(b.1), a.1.max(b.1));
+        for j in (i + 2)..n {
+            if i == 0 && j == n - 1 && pts[0] == pts[n] {
+                continue;
+            }
+            let (cc, d) = (pts[j], pts[j + 1]);
+            if cc == d {
+                continue;
+            }
+            let (cx0, cx1) = (cc.0.min(d.0), cc.0.max(d.0));
+            let (cy0, cy1) = (cc.1.min(d.1), cc.1.max(d.1));
+            if ax1 < cx0 || cx1 < ax0 || ay1 < cy0 || cy1 < ay0 {
+                continue;
+            }
+            if proper_cross(a, b, cc, d) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// 线段严格相交：两侧方向相反，且交点不在端点（端点相接不算）。
 fn proper_cross(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> bool {
     let cross = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
