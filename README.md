@@ -103,6 +103,12 @@ Windows 发布包提供安装器与免安装 ZIP 两种形式，双击 `pace-for
 
 欢迎通过 Issue 或 PR 参与协议核对、逆向结论验证以及附带 `[track]` 日志的实测反馈——不熟悉 Rust 同样可以提供帮助。关于证据分级（**真机样本 > 线上探测 > APK 静态分析 > 推断**）与不可随意改动的校准参数，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
+### 特别致谢
+
+以下工作没有走 PR，是直接从贡献者的 fork 核对后移植进主干的，一并致谢：
+
+- **[@r3vonutto-g](https://github.com/r3vonutto-g)**：第五代真机模板回放引擎（`src/track/replay.rs`、`src/track/replay_data.rs`，把真机截图逐像素数字化成配速 / 停步 / 海拔模板）、按 2026-12 设备做的步频与步幅重标定、GPS 掉点改用哈希挑选、`PACE_CHECK_DUMP` 逐点导出。原型见其 fork [r3vonutto-g/pace-forge](https://github.com/r3vonutto-g/pace-forge) 的提交 `a7f25dd`、`eb91287`、`ad7c955`；移植时保留了主干的 40 秒起步窗口口径，步频仍走回归标定。
+
 ## 开源许可
 
 本仓库主体采用 MIT 协议发布，以下四个文件除外——它们衍生自 NekoSportsWorldTool（CC BY-NC 4.0），按该协议分发，禁止商业使用：
