@@ -1,4 +1,5 @@
 import { api } from '@/api/client';
+import type { CheckpointItem, FenceItem } from '@/api/types';
 
 export type CoordLatLng = [number, number];
 
@@ -319,4 +320,139 @@ export function formatDateTime(ms: number | string | undefined): string {
   const d = new Date(n < 1e11 ? n * 1000 : n);
   const pad = (x: number) => String(x).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 提取围栏的 GCJ-02 多边形环列表。 */
+export function fenceRingsGcj(fence: FenceItem | null | undefined): CoordLatLng[][] {
+  if (!fence) return [];
+  if (fence.allPolygonsGcj && fence.allPolygonsGcj.length > 0) {
+    return fence.allPolygonsGcj.filter((r) => r.length >= 3);
+  }
+  if (fence.ringGcj && fence.ringGcj.length >= 3) {
+    return [fence.ringGcj];
+  }
+  if (fence.ring && fence.ring.length >= 3) {
+    return [fence.ring.map(([la, lo]) => bd09ToGcj02(la, lo))];
+  }
+  return [];
+}
+
+/** 取围栏的 GCJ-02 内部锚点：优先使用服务端计算的 `anchorGcj`，缺失时退回多边形质心。 */
+export function fenceAnchorGcj(fence: FenceItem | null | undefined): CoordLatLng | null {
+  if (!fence) return null;
+  if (
+    Array.isArray(fence.anchorGcj) &&
+    fence.anchorGcj.length >= 2 &&
+    isValidCoord(fence.anchorGcj[0], fence.anchorGcj[1])
+  ) {
+    return [fence.anchorGcj[0], fence.anchorGcj[1]];
+  }
+  const ring = fenceRingsGcj(fence)[0];
+  if (!ring || ring.length < 3) return null;
+  let latSum = 0;
+  let lngSum = 0;
+  let count = 0;
+  for (const [la, lo] of ring) {
+    if (!isValidCoord(la, lo)) continue;
+    latSum += la;
+    lngSum += lo;
+    count += 1;
+  }
+  return count > 0 ? [latSum / count, lngSum / count] : null;
+}
+
+/** 计算打卡点集合的 GCJ-02 质心（用于无围栏校区的自动定位）。 */
+export function checkpointsCentroidGcj(checkpoints: CheckpointItem[]): CoordLatLng | null {
+  let latSum = 0;
+  let lngSum = 0;
+  let count = 0;
+  for (const cp of checkpoints) {
+    const lat = cp.gcjLat ?? cp.lat;
+    const lng = cp.gcjLng ?? cp.lng;
+    if (!isValidCoord(lat, lng)) continue;
+    latSum += lat;
+    lngSum += lng;
+    count += 1;
+  }
+  return count > 0 ? [latSum / count, lngSum / count] : null;
+}
+
+/** 判断当前起点是否需要自动迁到目标校区锚点（为空，或与目标相距超过阈值米数）。 */
+export function shouldAutoRelocateAnchor(
+  current: CoordLatLng | null,
+  target: CoordLatLng | null,
+  thresholdM = 1500,
+): boolean {
+  if (!target || !isValidCoord(target[0], target[1])) return false;
+  if (!current || !isValidCoord(current[0], current[1])) return true;
+  return haversineM(current, target) > thresholdM;
+}
+
+/**
+ * 计算地图 `fitBounds` 应聚焦的目标点集合。
+ *
+ * 当已存在校区围栏、打卡点或规划轨迹时，忽略距离它们质心超过 `outlierThresholdM`
+ * 的过时起终点锚点，避免跨校区切换瞬间把比例尺猛缩到全市甚至全国视野。
+ */
+export function computeFitTargets(input: {
+  fenceRings: CoordLatLng[][];
+  checkpoints: CoordLatLng[];
+  track: CoordLatLng[];
+  showTrack: boolean;
+  startAnchor?: CoordLatLng | null;
+  endAnchor?: CoordLatLng | null;
+  outlierThresholdM?: number;
+}): CoordLatLng[] {
+  const targets: CoordLatLng[] = [];
+  if (input.fenceRings.length > 0) {
+    targets.push(...input.fenceRings[0]);
+  }
+  if (input.checkpoints.length > 0) {
+    targets.push(...input.checkpoints);
+  }
+  if (input.showTrack && input.track.length >= 2) {
+    targets.push(...input.track);
+  }
+
+  const maxDist = input.outlierThresholdM ?? 3000;
+  let refCenter: CoordLatLng | null = null;
+  if (targets.length > 0) {
+    let laSum = 0;
+    let loSum = 0;
+    for (const [la, lo] of targets) {
+      laSum += la;
+      loSum += lo;
+    }
+    refCenter = [laSum / targets.length, loSum / targets.length];
+  }
+
+  for (const anchor of [input.startAnchor, input.endAnchor]) {
+    if (!anchor || !isValidCoord(anchor[0], anchor[1])) continue;
+    if (!refCenter || haversineM(refCenter, anchor) <= maxDist) {
+      targets.push(anchor);
+    }
+  }
+  return targets;
+}
+
+/** 根据待聚焦点集生成稳定的视野指纹（不依赖数组引用，消除重渲染引起的反复缩放）。 */
+export function buildFitKey(targets: CoordLatLng[]): string {
+  if (targets.length === 0) return 'empty';
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (const [la, lo] of targets) {
+    if (la < minLat) minLat = la;
+    if (la > maxLat) maxLat = la;
+    if (lo < minLng) minLng = lo;
+    if (lo > maxLng) maxLng = lo;
+  }
+  return [
+    targets.length,
+    minLat.toFixed(5),
+    minLng.toFixed(5),
+    maxLat.toFixed(5),
+    maxLng.toFixed(5),
+  ].join(':');
 }

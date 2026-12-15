@@ -40,7 +40,15 @@ import type {
 import { LeafletMap } from '@/components/LeafletMap';
 import { PaceCurveChart } from '@/components/PaceCurveChart';
 import { Badge, Button, Card, cn, Modal, useToast } from '@/components/ui';
-import { type CoordLatLng, paceSamplesFromCoords, polylineLengthM, toGcj02 } from '@/lib/geo';
+import {
+  type CoordLatLng,
+  checkpointsCentroidGcj,
+  fenceAnchorGcj,
+  paceSamplesFromCoords,
+  polylineLengthM,
+  shouldAutoRelocateAnchor,
+  toGcj02,
+} from '@/lib/geo';
 
 function fmtPaceSec(secPerKm: number): string {
   if (!Number.isFinite(secPerKm) || secPerKm <= 0) return '—';
@@ -107,6 +115,7 @@ function normalizePlanIssues(
 // 提交时会以那一点为圆心规划，打卡点在几百上千公里外，直接报「装不下打卡点」。
 const DEFAULT_START_LAT = '';
 const DEFAULT_START_LNG = '';
+const EMPTY_COORDS: CoordLatLng[] = [];
 // 按账号隔离保存在 sessionStorage：同账号切页面保留，切账号自动切换/清空，关闭标签页自动清除；长久保存走「存为预设」
 const LEGACY_DRAFT_KEY = 'pace_forge_run_studio_draft_v1';
 const RUN_STUDIO_DRAFT_PREFIX = 'pace_forge_run_studio_draft_v2:';
@@ -244,7 +253,7 @@ export function RunStudioPage() {
   const [daysAgo, setDaysAgo] = useState(initialDraft.daysAgo ?? '0');
   const [agoMin, setAgoMin] = useState(initialDraft.agoMin ?? '60');
 
-  // 坐标与围栏（默认起跑地址：纬度 34.220931，经度 117.201678，GCJ-02）
+  // 坐标与围栏（默认按当前账号的围栏内部锚点或历史记录自动定位，GCJ-02）
   const [coordSys, setCoordSys] = useState<'gcj02' | 'bd09' | 'wgs84'>(
     initialDraft.coordSys === 'bd09' || initialDraft.coordSys === 'wgs84'
       ? initialDraft.coordSys
@@ -549,6 +558,63 @@ export function RunStudioPage() {
     return toGcj02(a, b, coordSys);
   }, [latStr, lngStr, coordSys]);
 
+  const startAnchorRef = useRef<CoordLatLng | null>(null);
+  startAnchorRef.current = startAnchor;
+  const fenceRef = useRef<FenceItem | null>(null);
+  fenceRef.current = fence;
+
+  // 切换账号或首次进入刷跑中心时，按当前账号的围栏内部锚点（或无围栏校区的历史记录坐标）自动定位起点；
+  // 若当前起点已落在本校任一围栏附近（<= 1.5km），则完整保留用户手动选定的点位。
+  useEffect(() => {
+    if (!currentAccountId || hydratedAccountId !== currentAccountId) return;
+    if (sportType !== '1') return;
+
+    const list = fencesData?.fences;
+    if (Array.isArray(list) && list.length > 0) {
+      const current = startAnchorRef.current;
+      const nearbyIdx = current
+        ? list.findIndex((item) => {
+            const anchor = fenceAnchorGcj(item);
+            return Boolean(anchor && !shouldAutoRelocateAnchor(current, anchor, 1500));
+          })
+        : -1;
+      if (nearbyIdx >= 0) {
+        if (!fenceRef.current) {
+          setFence(list[nearbyIdx]);
+          setSelectedFenceIdx(String(nearbyIdx));
+        }
+        return;
+      }
+      const fallbackIdx = list.findIndex((item) => Boolean(fenceAnchorGcj(item)));
+      if (fallbackIdx >= 0) {
+        const chosen = list[fallbackIdx];
+        const anchor = fenceAnchorGcj(chosen);
+        if (anchor) {
+          setFence(chosen);
+          setSelectedFenceIdx(String(fallbackIdx));
+          setCoordSys('gcj02');
+          setLatStr(anchor[0].toFixed(6));
+          setLngStr(anchor[1].toFixed(6));
+        }
+      }
+      return;
+    }
+
+    if (Array.isArray(list) && list.length === 0 && !startAnchorRef.current) {
+      const recAnchor = policyRecommend?.anchor;
+      if (
+        recAnchor &&
+        (recAnchor.source === 'history' || recAnchor.source === 'fence') &&
+        Number.isFinite(recAnchor.lat) &&
+        Number.isFinite(recAnchor.lng)
+      ) {
+        setCoordSys(recAnchor.coord || 'gcj02');
+        setLatStr(recAnchor.lat.toFixed(6));
+        setLngStr(recAnchor.lng.toFixed(6));
+      }
+    }
+  }, [currentAccountId, hydratedAccountId, sportType, fencesData, policyRecommend]);
+
   const handleSmartCoordInput = (raw: string, field: 'lat' | 'lng') => {
     // 支持直接粘贴高德/百度「117.20,34.22」或「34.22, 117.20」自动拆分
     const parts = raw
@@ -656,11 +722,19 @@ export function RunStudioPage() {
       }
       setNoRoads(!res.preferRoads);
       let switchedSpatial = false;
+      let switchedFree = false;
       if (res.recommendedMode === 'stadium_spatial' && sportType === '1' && routeMode !== 'draw') {
         setRouteMode('stadium_spatial');
         setEndLatStr('');
         setEndLngStr('');
         switchedSpatial = true;
+      } else if (
+        res.recommendedMode === 'free' &&
+        sportType === '1' &&
+        (routeMode === 'stadium' || routeMode === 'stadium_spatial')
+      ) {
+        setRouteMode('free');
+        switchedFree = true;
       }
       // 5. 坐标自动补全 / 经纬度填反纠正
       if (
@@ -674,7 +748,7 @@ export function RunStudioPage() {
         setLngStr(res.anchor.lng.toFixed(6));
       }
       toast.push(
-        `全维度智能配参完成：${res.distance} km · 配速 ${res.paceMin}~${res.paceMax}${switchedSpatial ? ' · 空间环序' : ''} · 海拔 ${res.altMin}~${res.altMax}m · ${res.whenMode === 'now' ? '现在开始' : `定时 ${res.atTime}`}`,
+        `全维度智能配参完成：${res.distance} km · 配速 ${res.paceMin}~${res.paceMax}${switchedSpatial ? ' · 空间环序' : switchedFree ? ' · 校园路网' : ''} · 海拔 ${res.altMin}~${res.altMax}m · ${res.whenMode === 'now' ? '现在开始' : `定时 ${res.atTime}`}`,
         'success',
       );
     } catch (err) {
@@ -751,7 +825,7 @@ export function RunStudioPage() {
     setRecommendInfo(null);
     setPlanResult(null);
     setRunResult(null);
-    toast.push(`已重置为默认配置（默认起点 ${DEFAULT_START_LAT}, ${DEFAULT_START_LNG}）`, 'info');
+    toast.push('已重置为默认配置（将按当前账号围栏或历史记录自动定位起点）', 'info');
   };
 
   const handleSavePreset = async () => {
@@ -844,8 +918,9 @@ export function RunStudioPage() {
     const chosen = list[Number(idxStr)];
     if (!chosen) return;
     setFence(chosen);
-    if (chosen.anchorGcj) {
-      const [lat, lng] = chosen.anchorGcj;
+    const anchor = fenceAnchorGcj(chosen);
+    if (anchor) {
+      const [lat, lng] = anchor;
       setCoordSys('gcj02');
       setLatStr(lat.toFixed(6));
       setLngStr(lng.toFixed(6));
@@ -870,7 +945,16 @@ export function RunStudioPage() {
         distance: dist,
       });
       if (res.fence) setFence(res.fence);
-      setCheckpoints(res.points || []);
+      const pts = res.points || [];
+      setCheckpoints(pts);
+      if (sportType === '1') {
+        const autoTarget = fenceAnchorGcj(res.fence) ?? checkpointsCentroidGcj(pts);
+        if (autoTarget && shouldAutoRelocateAnchor(startAnchor, autoTarget, 1500)) {
+          setCoordSys('gcj02');
+          setLatStr(autoTarget[0].toFixed(6));
+          setLngStr(autoTarget[1].toFixed(6));
+        }
+      }
       toast.push(`已获取 ${res.count} 个打卡点（锚点：${res.anchorFrom}）`, 'success');
     } catch (err) {
       toast.push(err instanceof Error ? err.message : '拉取围栏与点位失败', 'error');
@@ -1932,7 +2016,7 @@ export function RunStudioPage() {
             heightClass="h-[320px] min-h-[260px] sm:h-[420px] lg:h-[500px] lg:flex-1"
             fence={fence}
             checkpoints={checkpoints}
-            track={planResult?.coords ?? []}
+            track={planResult?.coords ?? EMPTY_COORDS}
             showTrack={showPreviewTrack}
             startAnchor={startAnchor}
             endAnchor={endAnchor}

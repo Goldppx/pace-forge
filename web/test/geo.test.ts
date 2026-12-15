@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   bd09ToGcj02,
+  buildFitKey,
+  checkpointsCentroidGcj,
+  computeFitTargets,
+  fenceAnchorGcj,
   formatDuration,
   formatPace,
   haversineM,
   isValidCoord,
   paceSamplesFromCoords,
   polylineLengthM,
+  shouldAutoRelocateAnchor,
   toGcj02,
   wgs84ToGcj02,
 } from '@/lib/geo';
@@ -86,5 +91,77 @@ describe('distance and pace', () => {
     expect(formatDuration(3725)).toBe('1:02:05');
     expect(formatPace(1, 450)).toBe('7′30″/km');
     expect(formatPace(0, 450)).toBe('—');
+  });
+});
+
+describe('campus anchor and map viewport stability', () => {
+  const oldCampus: [number, number] = [34.220931, 117.201678];
+  const newCampus: [number, number] = [34.173652, 117.121008];
+  const newRing: [number, number][] = [
+    [34.171, 117.118],
+    [34.171, 117.124],
+    [34.176, 117.124],
+    [34.176, 117.118],
+  ];
+
+  it('prefers backend anchorGcj and falls back to ring centroid', () => {
+    expect(
+      fenceAnchorGcj({
+        name: '新校区',
+        ring: [],
+        ringGcj: newRing,
+        anchorGcj: newCampus,
+      }),
+    ).toEqual(newCampus);
+
+    const centroid = fenceAnchorGcj({
+      name: '新校区',
+      ring: [],
+      ringGcj: newRing,
+    });
+    expect(centroid).not.toBeNull();
+    expect(centroid?.[0]).toBeCloseTo(34.1735, 4);
+    expect(centroid?.[1]).toBeCloseTo(117.121, 4);
+  });
+
+  it('computes checkpoints centroid and relocates only when empty or far away', () => {
+    const c = checkpointsCentroidGcj([
+      { lat: 34.22, lng: 117.2, gcjLat: 34.221, gcjLng: 117.201 },
+      { lat: 34.22, lng: 117.2, gcjLat: 34.223, gcjLng: 117.203 },
+    ]);
+    expect(c).not.toBeNull();
+    expect(c?.[0]).toBeCloseTo(34.222, 6);
+    expect(c?.[1]).toBeCloseTo(117.202, 6);
+
+    // Empty start -> relocate
+    expect(shouldAutoRelocateAnchor(null, newCampus)).toBe(true);
+    // Cross-campus (~9km) -> relocate
+    expect(shouldAutoRelocateAnchor(oldCampus, newCampus)).toBe(true);
+    // User fine-tuned spot inside same campus (~250m) -> keep user spot
+    expect(shouldAutoRelocateAnchor([34.1755, 117.1215], newCampus)).toBe(false);
+  });
+
+  it('drops distant stale anchors from fitTargets and keeps fitKey stable', () => {
+    const withStale = computeFitTargets({
+      fenceRings: [newRing],
+      checkpoints: [newCampus],
+      track: [],
+      showTrack: true,
+      startAnchor: oldCampus,
+    });
+    expect(withStale).not.toContainEqual(oldCampus);
+
+    const withLocal = computeFitTargets({
+      fenceRings: [newRing],
+      checkpoints: [newCampus],
+      track: [],
+      showTrack: true,
+      startAnchor: [34.174, 117.1215],
+    });
+    expect(withLocal).toContainEqual([34.174, 117.1215]);
+
+    const key1 = buildFitKey(withStale);
+    const key2 = buildFitKey([...withStale]);
+    expect(key1).toBe(key2);
   });
 });

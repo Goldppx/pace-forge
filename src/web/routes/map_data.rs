@@ -42,54 +42,108 @@ pub(crate) fn handle_points(
 
     // 围栏：能拿到就一起返回（画图要它），拿不到也不阻断查点位
     let fences = crate::api::fence::fetch_fences(&client).unwrap_or_default();
-    let first_ring = |f: &crate::api::fence::Fence| -> Vec<Value> {
-        f.ring
-            .iter()
+
+    // 锚点（内部 BD-09）：query 优先，其次围栏内部安全锚点
+    let lat = query_param(query, "lat").and_then(|v| v.parse::<f64>().ok());
+    let lng = query_param(query, "lng").and_then(|v| v.parse::<f64>().ok());
+    let (mut anchor_lat, mut anchor_lng, mut anchor_from) = match (lat, lng) {
+        (Some(a), Some(b)) if !(a == 0.0 && b == 0.0) => {
+            // query 给的是底图坐标（GCJ-02），内部统一落到 BD-09（点位接口发送前再转回 GCJ-02）
+            let (ba, bo) = crate::api::coord::gcj02_to_bd09(a, b);
+            (ba, bo, "query".to_string())
+        }
+        _ => match crate::api::fence::center_from_fences(&fences) {
+            Ok((a, b)) => (a, b, "围栏内部默认锚点".to_string()),
+            Err(error) => return json_err_kind(request, &error),
+        },
+    };
+
+    // 按锚点挑选命中的围栏，避免多校区学校总是回第一个围栏；
+    // 若传入的起点明显跨校区（距所有围栏均超过 1.5km），自动改用命中围栏的内部锚点查点位。
+    let picked = if fences.is_empty() {
+        None
+    } else {
+        crate::api::fence::select_by_anchor(&fences, (anchor_lat, anchor_lng), -1).ok()
+    };
+    let picked_anchor_bd = picked.as_ref().and_then(|pk| {
+        fences
+            .get(pk.selected.index)
+            .and_then(|f| crate::api::fence::center_from_fences(std::slice::from_ref(f)).ok())
+    });
+    if let (Some(pk), Some((fa, fo))) = (&picked, picked_anchor_bd)
+        && pk.fallback
+        && pk.distance_m > 1500.0
+    {
+        anchor_lat = fa;
+        anchor_lng = fo;
+        anchor_from = format!(
+            "围栏「{}」内部锚点（原起点距围栏 {:.1}km，已自动对齐）",
+            pk.selected.name,
+            pk.distance_m / 1000.0
+        );
+    }
+
+    let ring_to_gcj = |ring: &[(f64, f64)]| -> Vec<Value> {
+        ring.iter()
             .map(|&(la, lo)| {
                 let (gl, go) = crate::api::coord::bd09_to_gcj02(la, lo);
                 json!([gl, go])
             })
             .collect()
     };
-    let fence_json = fences.first().map(|f| {
-        json!({
-            "id": f.id,
-            "name": f.name,
-            "ringGcj": first_ring(f),
-            "ring": f.ring,
+    let fence_json = picked
+        .as_ref()
+        .map(|pk| {
+            let ring = pk.selected.polygons.first().cloned().unwrap_or_default();
+            let anchor_gcj = picked_anchor_bd.map(|(a, b)| crate::api::coord::bd09_to_gcj02(a, b));
+            json!({
+                "id": pk.selected.fence_id,
+                "runAreaId": pk.selected.run_area_id,
+                "name": pk.selected.name,
+                "fallback": pk.fallback,
+                "distance": pk.distance_m,
+                "ringGcj": ring_to_gcj(&ring),
+                "ring": ring,
+                "allPolygonsGcj": pk
+                    .selected
+                    .polygons
+                    .iter()
+                    .map(|r| ring_to_gcj(r))
+                    .collect::<Vec<_>>(),
+                "anchorGcj": anchor_gcj,
+            })
         })
-    });
-
-    // 锚点：query 优先，其次围栏质心
-    let lat = query_param(query, "lat").and_then(|v| v.parse::<f64>().ok());
-    let lng = query_param(query, "lng").and_then(|v| v.parse::<f64>().ok());
-    let anchor = match (lat, lng) {
-        (Some(a), Some(b)) if !(a == 0.0 && b == 0.0) => {
-            // query 给的是底图坐标（GCJ-02），服务端要 BD-09
-            let (ba, bo) = crate::api::coord::gcj02_to_bd09(a, b);
-            (ba, bo, "query".to_string())
-        }
-        _ => {
-            let Some(f) = fences.iter().find(|f| f.ring.len() >= 3) else {
-                return json_err(
-                    request,
-                    "拿不到校区围栏，也没有给锚点：请在「纬度/经度」里填学校坐标再查",
-                );
-            };
-            let n = f.ring.len() as f64;
-            let a = f.ring.iter().map(|p| p.0).sum::<f64>() / n;
-            let b = f.ring.iter().map(|p| p.1).sum::<f64>() / n;
-            (a, b, format!("围栏「{}」质心", f.name))
-        }
-    };
+        .or_else(|| {
+            fences.first().map(|f| {
+                let anchor_gcj = crate::api::fence::center_from_fences(std::slice::from_ref(f))
+                    .ok()
+                    .map(|(a, b)| crate::api::coord::bd09_to_gcj02(a, b));
+                json!({
+                    "id": f.id,
+                    "name": f.name,
+                    "ringGcj": ring_to_gcj(&f.ring),
+                    "ring": f.ring,
+                    "anchorGcj": anchor_gcj,
+                })
+            })
+        });
+    let run_area_id = picked
+        .as_ref()
+        .map(|pk| pk.selected.run_area_id.to_string());
     let distance_m: i64 = query_param(query, "distance")
         .and_then(|v| v.parse::<f64>().ok())
         .map_or(2000, |km| {
             crate::number::round_to_i64(km * 1000.0).unwrap_or(0)
         });
 
-    match crate::api::points::fetch_points_at_distance(
-        &client, anchor.0, anchor.1, None, distance_m,
+    // 与 flow::stage_points 共用缓存槽：先查点位再生成轨迹时不重复消耗 5 分钟 3 次限流，
+    // 且保证前端预览到的打卡点与规划生成的打卡点完全一致。
+    match crate::api::points::fetch_points_cached_at(
+        &client,
+        anchor_lat,
+        anchor_lng,
+        run_area_id.as_deref(),
+        Some(distance_m),
     ) {
         Ok(ctx) => {
             let points: Vec<Value> = ctx
@@ -122,7 +176,7 @@ pub(crate) fn handle_points(
                     "count": points.len(),
                     "points": points,
                     "fence": fence_json,
-                    "anchorFrom": anchor.2,
+                    "anchorFrom": anchor_from,
                     "distance": distance_m,
                 }),
             )
@@ -164,11 +218,15 @@ pub(crate) fn handle_fences(
                             json!([gl, go])
                         })
                         .collect();
+                    let anchor_gcj = crate::api::fence::center_from_fences(std::slice::from_ref(f))
+                        .ok()
+                        .map(|(lat, lng)| crate::api::coord::bd09_to_gcj02(lat, lng));
                     json!({
                         "id": f.id,
                         "name": f.name,
                         "ring": f.ring,
                         "ringGcj": ring_gcj,
+                        "anchorGcj": anchor_gcj,
                     })
                 })
                 .collect();
