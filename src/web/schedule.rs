@@ -2050,6 +2050,19 @@ pub(crate) fn replace_config(
     Ok(next)
 }
 
+/// 读请求体里「界面表格里还没保存的」计划。
+///
+/// `None` 表示请求没带计划（预览按已保存的算）；解析失败返回错误文案而不是
+/// 静默忽略——否则界面上刚改的槽位和预览结果对不上，用户看不出是谁的错。
+fn plans_override(body: &serde_json::Value) -> Result<Option<Vec<Plan>>, String> {
+    match body.get("plans") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(v) => serde_json::from_value::<Vec<Plan>>(v.clone())
+            .map(Some)
+            .map_err(|e| format!("计划格式不对，预览沿用已保存的计划：{e}")),
+    }
+}
+
 /// 算出预览槽位，不落盘。
 pub(crate) fn preview_spread(state: &Shared, body: &serde_json::Value) -> serde_json::Value {
     let start_min = body
@@ -2060,7 +2073,7 @@ pub(crate) fn preview_spread(state: &Shared, body: &serde_json::Value) -> serde_
                 .and_then(serde_json::Value::as_str)
                 .and_then(parse_hms_minutes)
         });
-    let (gap_min, config, windows) = {
+    let (gap_min, mut config, windows) = {
         let st = crate::web::state::lock_state(state);
         let gap = body
             .get("gapMin")
@@ -2068,6 +2081,14 @@ pub(crate) fn preview_spread(state: &Shared, body: &serde_json::Value) -> serde_
             .unwrap_or(st.schedule.config.gap_min);
         (gap, st.schedule.config.clone(), st.schedule.windows.clone())
     };
+    // 允许界面带着「表格里还没保存的」计划来预览。
+    // 否则刚加进去的一条在预览里凭空不出现，排出来的槽位和界面对不上。
+    let mut plans_error: Option<String> = None;
+    match plans_override(body) {
+        Ok(Some(plans)) => config.plans = plans,
+        Ok(None) => {}
+        Err(msg) => plans_error = Some(msg),
+    }
     let common = common_of(&config, &windows);
     // 没给起始时刻就按默认值算，并把它带回给界面预填。
     let start_min = start_min.or_else(|| default_spread_start(&config, &windows));
@@ -2088,6 +2109,7 @@ pub(crate) fn preview_spread(state: &Shared, body: &serde_json::Value) -> serde_
         "capacity": outcome.capacity,
         "startMin": start_min,
         "start": start_min.map(fmt_min),
+        "plansError": plans_error,
     })
 }
 
@@ -2555,5 +2577,30 @@ mod tests {
         cfg.plans[0].start_date.clear();
         cfg.plans[0].end_date = "2026-02-01".into();
         assert!(validate_config(&mut cfg).is_ok());
+    }
+
+    /// 预览要能用界面上还没保存的计划：不加这条，新加的一条在预览里会凭空消失。
+    #[test]
+    fn spread_preview_uses_the_plans_in_the_request() {
+        let body = serde_json::json!({
+            "plans": [
+                {"uid": "a", "enabled": true, "slot": "07:00"},
+                {"uid": "b", "enabled": true, "slot": "07:05"},
+            ]
+        });
+        let plans = plans_override(&body).expect("能解析").expect("带了计划");
+        assert_eq!(plans.len(), 2);
+        assert_eq!(plans[1].uid, "b", "顺序要和界面表格一致");
+        assert!(plans[0].enabled);
+
+        // 没带就沿用已保存的，不报错。
+        assert!(
+            plans_override(&serde_json::json!({}))
+                .expect("ok")
+                .is_none()
+        );
+        // 带了个坏的结构要明说，别当成没带。
+        let bad = serde_json::json!({"plans": "不是数组"});
+        assert!(plans_override(&bad).is_err());
     }
 }

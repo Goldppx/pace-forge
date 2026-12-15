@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, Play, RefreshCw, SkipForward, Wand2 } from 'lucide-react';
+import { CalendarClock, Play, Plus, RefreshCw, SkipForward, Trash2, Wand2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '@/api/client';
-import type { SchedulePlan } from '@/api/types';
+import type { AccountItem, SchedulePlan } from '@/api/types';
 import { ScheduleTimeline } from '@/components/ScheduleTimeline';
 import { Badge, Button, Card, EmptyState, Spinner, useToast } from '@/components/ui';
 
@@ -41,6 +41,13 @@ export function SchedulePage() {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [spreadStart, setSpreadStart] = useState('');
+  // 加计划要选账号：计划是按账号一条，uid 就是账号 id。
+  const [addUid, setAddUid] = useState('');
+  const { data: accountsData } = useQuery({
+    queryKey: ['accounts'],
+    queryFn: api.accounts,
+    staleTime: 30_000,
+  });
 
   // 首次加载成功前不让保存：否则会把空表格当成「删光所有计划」写回去。
   useEffect(() => {
@@ -78,7 +85,9 @@ export function SchedulePage() {
       const r = await api.spreadSchedules({
         gapMin,
         ...(spreadStart ? { start: spreadStart } : {}),
+        plans,
       });
+      if (r.plansError) toast.push(r.plansError, 'warn');
       const slotOf = new Map(r.placed.map((p) => [p.uid, p.slot]));
       setPlans((prev) => prev.map((p) => ({ ...p, slot: slotOf.get(p.uid) ?? p.slot })));
       setDirty(true);
@@ -105,6 +114,68 @@ export function SchedulePage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  /** 新加的一条：保守默认值，槽位和区间留给用户改，保存后才生效。 */
+  const draftPlan = (account: AccountItem): SchedulePlan => ({
+    uid: account.id,
+    enabled: false,
+    slot: '07:00',
+    daysOfWeek: '1-5',
+    startDate: '',
+    endDate: '',
+    targetKm: 0,
+    minKm: 0,
+    minMin: 0,
+    distanceLo: 2,
+    distanceHi: 3,
+    durationLo: 12,
+    durationHi: 20,
+    mode: 'free',
+    lane: 1,
+    runMode: 1,
+    sportType: 1,
+    paceMin: 5,
+    paceMax: 8,
+    account: {
+      id: account.id,
+      label: account.label,
+      name: account.name,
+      loggedIn: account.loggedIn,
+    },
+    today: null,
+  });
+
+  const available = (accountsData?.accounts ?? []).filter(
+    (a) => !plans.some((p) => p.uid === a.id),
+  );
+
+  const addPlan = () => {
+    const account = available.find((a) => a.id === addUid);
+    if (!account) {
+      toast.push('先选一个还没加进计划的账号', 'warn');
+      return;
+    }
+    setPlans((prev) => [...prev, draftPlan(account)]);
+    setAddUid('');
+    setDirty(true);
+    toast.push(`已加入 ${account.label || account.name || account.id}，填好槽位再保存`, 'success');
+  };
+
+  const removePlan = (uid: string) => {
+    const target = plans.find((p) => p.uid === uid);
+    setPlans((prev) => prev.filter((p) => p.uid !== uid));
+    setDirty(true);
+    toast.push(
+      `已移除 ${target?.account?.label || target?.account?.name || uid}，点「保存计划」后生效`,
+      'info',
+    );
+  };
+
+  const setAllEnabled = (enabled: boolean) => {
+    setPlans((prev) => prev.map((p) => ({ ...p, enabled })));
+    setDirty(true);
+    toast.push(enabled ? '已全部启用，保存后生效' : '已全部停用，保存后生效', 'info');
   };
 
   const rowAction = async (uid: string, action: 'run' | 'skip') => {
@@ -143,6 +214,22 @@ export function SchedulePage() {
           <Button variant="outline" size="sm" onClick={resample} disabled={busy}>
             按历史重采样
           </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setAllEnabled(true)}
+            disabled={busy || plans.length === 0 || plans.every((p) => p.enabled)}
+          >
+            全部启用
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setAllEnabled(false)}
+            disabled={busy || plans.length === 0 || plans.every((p) => !p.enabled)}
+          >
+            全部停用
+          </Button>
           <Button variant="primary" size="sm" onClick={save} disabled={busy || !dirty}>
             {dirty ? '保存计划' : '已保存'}
           </Button>
@@ -161,6 +248,40 @@ export function SchedulePage() {
         gapMin={gapMin}
         today={data.today}
       />
+
+      <Card className="p-3">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-0 flex-1 text-xs text-[var(--muted)]">
+            添加账号到计划
+            <select
+              value={addUid}
+              onChange={(e) => setAddUid(e.target.value)}
+              className="mt-1 h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-sm text-[var(--ink)]"
+            >
+              <option value="">
+                {available.length > 0
+                  ? `选择账号（还有 ${available.length} 个没加）`
+                  : '所有账号都已在计划里'}
+              </option>
+              {available.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label || a.name || a.id}
+                  {a.loggedIn ? '' : '（未登录）'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={addPlan}
+            disabled={busy || !addUid}
+            className="h-8"
+          >
+            <Plus className="size-3.5" /> 加入计划
+          </Button>
+        </div>
+      </Card>
 
       <Card className="p-3">
         <div className="flex flex-wrap items-end gap-3">
@@ -224,7 +345,7 @@ export function SchedulePage() {
       {plans.length === 0 ? (
         <EmptyState
           title="还没有定时计划"
-          description="命令行 `pace-forge schedule import` 可以从 crontab 生成草稿；导入后默认停用，核对无误再启用。"
+          description="在上面选一个账号加入计划，填好槽位与距离时长区间再保存；也可以用 `pace-forge schedule import` 从 crontab 生成草稿。"
         />
       ) : (
         <>
@@ -299,6 +420,17 @@ export function SchedulePage() {
                     className="h-10"
                   >
                     <SkipForward className="size-3.5" /> 跳过
+                  </Button>
+                </div>
+                <div className="mt-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => removePlan(p.uid)}
+                    className="h-9 w-full text-[var(--danger-text)]"
+                  >
+                    <Trash2 className="size-3.5" /> 移除这条计划
                   </Button>
                 </div>
               </Card>
@@ -384,6 +516,15 @@ export function SchedulePage() {
                           onClick={() => void rowAction(p.uid, 'skip')}
                         >
                           <SkipForward className="size-3.5" /> 跳过
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => removePlan(p.uid)}
+                          title="从计划里移除（保存后生效）"
+                        >
+                          <Trash2 className="size-3.5" />
                         </Button>
                       </div>
                     </td>

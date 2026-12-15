@@ -341,7 +341,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  spreadSchedules: (payload: { gapMin?: number; start?: string }) =>
+  // `plans` 用来预览「表格里还没保存」的计划；不带就按已保存的算。
+  spreadSchedules: (payload: { gapMin?: number; start?: string; plans?: SchedulePlan[] }) =>
     apiFetch<SpreadPreview>('/api/schedules/spread', {
       method: 'POST',
       body: JSON.stringify(payload),

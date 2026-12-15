@@ -544,6 +544,8 @@ export interface SchedulesResponse {
 }
 
 export interface SpreadPreview {
+  /** 预览时请求里的 `plans` 没解析成功，后端沿用了已保存的计划。 */
+  plansError?: string | null;
   gapMin: number;
   commonWindow: { start: string; end: string };
   placed: { uid: string; slot: string; slotMin: number }[];
