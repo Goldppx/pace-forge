@@ -2,7 +2,7 @@
 
 **运动世界校园 非官方客户端** — 纯 Rust 实现，一条命令即可完成登录、轨迹生成与成绩提交。
 
-> 针对 **7.4.21** 版本实测（经脱壳 dex 逐字段核对，7.4.20 至 7.4.21 协议面无变化）。
+> 针对 **7.4.30** 版本核对（脱壳 dex 逐字段比对，7.4.20 至 7.4.30 协议面、31 个签名字段、盐值与两种排序均无变化，详见 [7.4.30 核对笔记](docs/notes/YDSJ-7430-CHECK.md)）。
 > 支持 CLI 与 Web 双模式，无需安装 App、无需模拟点击、无需依赖真机运行。
 > 客户端版本号在代码中硬编码，厂商升级版本后需要重新对齐（详见[已知偏差与未验证项](docs/技术原理与协议说明.md#已知偏差与未验证项)）。
 
@@ -103,12 +103,9 @@ Windows 发布包提供安装器与免安装 ZIP 两种形式，双击 `pace-for
 
 欢迎通过 Issue 或 PR 参与协议核对、逆向结论验证以及附带 `[track]` 日志的实测反馈——不熟悉 Rust 同样可以提供帮助。关于证据分级（**真机样本 > 线上探测 > APK 静态分析 > 推断**）与不可随意改动的校准参数，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-### 特别致谢
+### 致谢
 
-以下工作没有走 PR，是直接从贡献者的 fork 核对后移植进主干的，一并致谢：
-
-- **[@r3vonutto-g](https://github.com/r3vonutto-g)**：第五代真机模板回放引擎（`src/track/replay.rs`、`src/track/replay_data.rs`，把真机截图逐像素数字化成配速 / 停步 / 海拔模板）、按 2026-12 设备做的步频与步幅重标定、GPS 掉点改用哈希挑选、`PACE_CHECK_DUMP` 逐点导出。原型见其 fork [r3vonutto-g/pace-forge](https://github.com/r3vonutto-g/pace-forge) 的提交 `a7f25dd`、`eb91287`、`ad7c955`；移植时保留了主干的 40 秒起步窗口口径，步频仍走回归标定。
-- **[@Lvaxy-dup](https://github.com/Lvaxy-dup)**：整套网页控制台（React 19 + React Router + TanStack Query + Tailwind v4，`web/src`）、常用路线预设的数据模型、迁移包思路。原型见其 fork [Lvaxy-dup/pace-forge](https://github.com/Lvaxy-dup/pace-forge) 的提交 `ce8eb28`；主干保留了原有引擎、调度与 Android/CI，并补齐了它前端所需的后端接口，另加了定时计划页与桌面外壳。
+协议结论、轨迹模型和控制台里有相当一部分来自外部贡献：已合并的 PR、被采纳的 issue、以及无法从静态分析里得到的真机样本。完整清单（谁做了什么、按什么标准列入）见 **[致谢与贡献者](docs/ACKNOWLEDGEMENTS.md)**。
 
 ## 开源许可
 
