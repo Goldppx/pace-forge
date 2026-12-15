@@ -14,6 +14,12 @@ pace-forge 不是我一个人写出来的。协议结论、轨迹模型和控制
 
 [@freefrozen](https://github.com/freefrozen) 补了 `review` 和 `tracks --top` 两个用起来很顺手的命令，也参与了操场拟合的边界判断。[@Xia111111line](https://github.com/Xia111111line) 做了主体配速和十秒桶的平滑，以及操场打卡点的空间顺序。[@QIQI-hub-eng](https://github.com/QIQI-hub-eng) 把「本地提交开关」和「账号违规名单」这两个以前共用一个绿点、容易看串的状态分开了。[@Qziky](https://github.com/Qziky) 最早搭起 Windows / Linux 预编译包和自动发布，三端发版是从他那儿起步的。
 
+[@XianYunYe](https://github.com/XianYunYe) 没提过代码，但 `docs/` 里相当一部分协议结论是被他逼出来的。#17 问真实客户端的硬件标识头为什么是空串、凭什么认定缺失会被标成可疑；#16 指出 `fill_derived_identity` 能生成 17 位 IMEI，跟注释里的 15 位对不上；#12 追 `segment_json` 里 `avgStep` 到底什么单位、那个 131072 状态是哪来的；#11 要必经点标记的一对一关系与半径外回退的客户端依据；#13 问 OBS 对象路径和明细格式的出处；#9 要求点位检查的结果明确标成「本地统计」，别让人误以为是服务端判定。每条都在问「依据是什么」，答不上来就只能回去重新脱壳对一遍。
+
+[@guiawbb](https://github.com/guiawbb) 挑的是工具和配置的刺。#21 指出 config 检查漏报 `PACE_FORGE_DATA_DIR`，还把非法值显示成「生效中」；#22 说 `tools/check_secrets.py` 在非 git 目录直接抛 traceback，连带把提交钩子搞挂；#23 抓到 `export-records` 会静默覆盖同名文件、参数非法也静默回落；#24 更细——crosscheck 的重合度不含时间、日期统计写死 +8、配速能打出 `7'60"` 这种不存在的值。
+
+[@Fmm296](https://github.com/Fmm296) 在 #37 里把「按首过次序重排点位」写成了可执行的补丁（#71），让「最近邻回退会不会毁掉首过序」从一个隐患变成确证；这条支路最后以点位钉在首次进入的弧上收掉（#122）。
+
 依赖升级那些 PR 是 Dependabot 自动提的，省了不少盯着版本号的时间。
 
 ## 移植
@@ -29,6 +35,8 @@ pace-forge 不是我一个人写出来的。协议结论、轨迹模型和控制
 提 issue 的人比写代码的人多，这很正常，因为这个项目最缺的从来不是代码。
 
 @AptS-1547、@heimenkyou、@Zeno367、@Xia111111line、@zap068ywt-dotcom、@qingjin0132、@Bosslihaoyang、@Fmm296、@ChenYuXinALL、@2421746310、@freefrozen、@002137com、@Luvwww、@nmyjj-web、@Genius-BAN、@fA9ao、@notabear114——带 `[track]` 日志的实测反馈、逐点配速曲线截图、提交被驳回时的完整响应体，这些东西没法从静态分析里得到。很多结论是拿他们的样本反复对出来的。
+
+@lwx1145 拿 12 分/公里的长配速样本，指出配速波动、步频步幅与海拔曲线跟真机对不上，还报了轨迹穿进足球场、多校区只有一个田径场可用；@silver-kin 一条 issue 塞了围栏整体偏移、点位要先生成轨迹才出现、登录 `-10000`、配速海拔异常四件事；@qiuqiu5562、@ywj147、@answerioor 报的都是登录和站点拉取这类「根本跑不起来」的硬故障，最早那几天就是照这些描述定位的；@27789113 提过按 IP 提交的想法，虽然没做，但这类需求也得有人开口。
 
 ## 许可
 
