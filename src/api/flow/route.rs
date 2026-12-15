@@ -270,6 +270,10 @@ mod tests {
 
     #[test]
     fn far_from_road_is_empty_without_network() {
-        assert!(far_from_road(&[], &[(0.0, 0.0)]).is_empty());
+        assert_eq!(
+            far_from_road(&[], &[(0.0, 0.0)]),
+            Vec::<(usize, f64)>::new(),
+            "没有路网时不应报任何点位"
+        );
     }
 }
