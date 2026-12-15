@@ -22,6 +22,7 @@
 //! - `cli`       命令行入口（`pace-forge help`，见 `main.rs`）
 
 pub mod api;
+pub mod backup;
 pub mod track;
 pub mod web;
 

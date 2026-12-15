@@ -364,6 +364,25 @@ pub(crate) fn device_id_path_in(base: &std::path::Path, scope: &str) -> std::pat
     base.join(name)
 }
 
+/// 把设备号写回 `<base>/.pace-forge-device-id[-<scope>]`（迁移包导入用）。
+///
+/// 只接受 32 位十六进制：迁移包是可编辑的文本，别的形态写进去只会让服务端
+/// 判「设备非法」，还不如当场报错。
+pub(crate) fn write_device_id_in(
+    base: &std::path::Path,
+    scope: &str,
+    id: &str,
+) -> Result<(), Error> {
+    let t = id.trim();
+    if t.len() != 32 || !t.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(crate::error::ErrorKind::client(format!(
+            "设备号必须是 32 位十六进制，收到 {t:?}"
+        )));
+    }
+    let path = device_id_path_in(base, scope);
+    crate::api::session::write_file_private(&path, t.as_bytes())
+}
+
 /// 同上，但 HOME 基目录由调用方指定（测试注入隔离目录用）。
 ///
 /// 写盘走 `session::write_file_private`：父目录不存在时自己建（`$HOME` 正常

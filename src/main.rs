@@ -305,6 +305,7 @@ fn main() {
         },
         "export-records" => do_export_records(&args[1..]),
         "schedule" => do_schedule(&args[1..]),
+        "backup" => do_backup(&args[1..]),
         "version" | "-V" | "--version" => {
             println!("pace-forge {}", pace_forge::VERSION);
         }
@@ -347,6 +348,8 @@ fn main() {
                 "  pace-forge tracks <json> [--top N]  两两重合矩阵，区分同向与反向；--top 只看前 N 对"
             );
             println!("  pace-forge schedule show       打印定时计划与今日状态");
+            println!("  pace-forge backup export <文件>  导出口令加密的迁移包（换机搬家）");
+            println!("  pace-forge backup import <文件> [--overwrite]  导入迁移包");
             println!("  pace-forge schedule import [--file 路径] [--replace]  从 crontab 生成计划");
             println!("  pace-forge schedule spread [--gap 5] [--start 06:59]  预览一键分散的槽位");
             println!("  pace-forge version             版本号");
@@ -1324,6 +1327,87 @@ fn log_export(i: usize, total: usize, rrid: Option<i64>, pts: usize) {
 }
 
 /// 定时计划子命令：查看、从 crontab 导入、预览一键分散。
+/// `pace-forge backup export|import`：换机搬家。
+///
+/// 导出口令优先读 `PACE_BACKUP_PASS`（脚本/无终端时用），否则从标准输入读
+/// 一行。stdin 读口令会回显，这是已知取舍：本地终端场景比引入 tty 控制简单，
+/// 提示语里已经写明。
+fn do_backup(rest: &[String]) {
+    use pace_forge::backup;
+    let sub = rest.first().map_or("", std::string::String::as_str);
+    match sub {
+        "export" => {
+            let Some(path) = rest.get(1) else {
+                eprintln!("用法: pace-forge backup export <文件>");
+                std::process::exit(2);
+            };
+            let pass = read_passphrase();
+            match backup::export(&pass) {
+                Ok(text) => match std::fs::write(path, text) {
+                    Ok(()) => println!("已导出迁移包: {path}"),
+                    Err(e) => {
+                        eprintln!("写文件失败 {path}: {e}");
+                        std::process::exit(1);
+                    }
+                },
+                Err(e) => {
+                    eprintln!("导出失败: {}", e.message());
+                    std::process::exit(1);
+                }
+            }
+        }
+        "import" => {
+            let Some(path) = rest.get(1) else {
+                eprintln!("用法: pace-forge backup import <文件> [--overwrite]");
+                std::process::exit(2);
+            };
+            let overwrite = rest.iter().any(|a| a == "--overwrite");
+            let content = match std::fs::read_to_string(path) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("读文件失败 {path}: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let pass = read_passphrase();
+            match backup::import(&content, &pass, overwrite) {
+                Ok(r) => {
+                    println!(
+                        "已导入：设备号 {} 个 / 机型 {} 个 / 账号 {} 个 / 禁区 {} 块",
+                        r.device_ids, r.device_models, r.accounts, r.blockers
+                    );
+                    if r.accounts > 0 {
+                        println!("账号密码已用本机密钥重新加密，可以直接登录。");
+                    }
+                }
+                Err(e) => {
+                    eprintln!("导入失败: {}", e.message());
+                    std::process::exit(1);
+                }
+            }
+        }
+        _ => {
+            eprintln!("用法: pace-forge backup export|import <文件>");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// 读迁移包口令：`PACE_BACKUP_PASS` 优先，否则提示后从 stdin 读一行。
+fn read_passphrase() -> String {
+    if let Ok(v) = std::env::var("PACE_BACKUP_PASS")
+        && !v.is_empty()
+    {
+        return v;
+    }
+    eprint!("迁移包口令（至少 6 位，输入会回显）: ");
+    let mut line = std::string::String::new();
+    if std::io::stdin().read_line(&mut line).is_err() {
+        std::process::exit(1);
+    }
+    line.trim_end_matches(['\r', '\n']).to_string()
+}
+
 fn do_schedule(rest: &[String]) {
     use pace_forge::web::schedule;
     let sub = rest.first().map_or("show", std::string::String::as_str);
