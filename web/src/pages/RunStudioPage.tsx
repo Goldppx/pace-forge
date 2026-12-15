@@ -102,9 +102,11 @@ function normalizePlanIssues(
   });
 }
 
-// 默认起跑定位（高德 GCJ-02：经度 117.201678，纬度 34.220931）
-const DEFAULT_START_LAT = '34.220931';
-const DEFAULT_START_LNG = '117.201678';
+// 起点坐标默认留空：空着就走后端 `center_source` 的顺序（配置锚点 → 围栏中心）。
+// 此前这里写死过一组坐标，等于把某个校区的位置变成所有人的默认值——别的校区
+// 提交时会以那一点为圆心规划，打卡点在几百上千公里外，直接报「装不下打卡点」。
+const DEFAULT_START_LAT = '';
+const DEFAULT_START_LNG = '';
 // 按账号隔离保存在 sessionStorage：同账号切页面保留，切账号自动切换/清空，关闭标签页自动清除；长久保存走「存为预设」
 const LEGACY_DRAFT_KEY = 'pace_forge_run_studio_draft_v1';
 const RUN_STUDIO_DRAFT_PREFIX = 'pace_forge_run_studio_draft_v2:';
@@ -1659,7 +1661,7 @@ export function RunStudioPage() {
                 <input
                   type="text"
                   inputMode="decimal"
-                  placeholder="如 34.22（支持粘贴 经,纬）"
+                  placeholder="留空 = 用配置锚点（支持粘贴 经,纬）"
                   value={latStr}
                   onChange={(e) => handleSmartCoordInput(e.target.value, 'lat')}
                   className={cn(
@@ -1673,7 +1675,7 @@ export function RunStudioPage() {
                 <input
                   type="text"
                   inputMode="decimal"
-                  placeholder="如 117.20"
+                  placeholder="留空 = 用配置锚点"
                   value={lngStr}
                   onChange={(e) => handleSmartCoordInput(e.target.value, 'lng')}
                   className={cn(

@@ -21,8 +21,10 @@ export interface LeafletMapProps {
   onMapClick?: (lat: number, lng: number) => void;
 }
 
-// 默认中心点：GCJ-02 (纬度 34.220931, 经度 117.201678)
-const DEFAULT_MAP_CENTER: CoordLatLng = [34.220931, 117.201678];
+// 没有任何坐标时的地图兜底视图：中国范围的粗略中心，配一级缩放。
+// 不用某个学校的坐标——那会让所有未填坐标的用户以为自己的定位就在那儿。
+const DEFAULT_MAP_CENTER: CoordLatLng = [35.0, 105.0];
+const DEFAULT_MAP_ZOOM = 4;
 
 export function LeafletMap({
   className,
@@ -56,7 +58,7 @@ export function LeafletMap({
 
     const map = L.map(containerRef.current, {
       center: startAnchor ?? DEFAULT_MAP_CENTER,
-      zoom: 16,
+      zoom: startAnchor ? 16 : DEFAULT_MAP_ZOOM,
       zoomControl: true,
     });
 
@@ -258,7 +260,7 @@ export function LeafletMap({
     } else if (fitTargets.length === 1 && interactionMode === 'none') {
       map.setView(fitTargets[0], 16);
     } else if (fitTargets.length === 0 && interactionMode === 'none') {
-      map.setView(DEFAULT_MAP_CENTER, 16);
+      map.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
     }
 
     window.setTimeout(() => map.invalidateSize(), 60);
