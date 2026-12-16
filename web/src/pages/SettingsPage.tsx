@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Archive,
+  ArrowRight,
   CheckCircle2,
   Cpu,
   Download,
@@ -19,7 +20,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { type ChangeEvent, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/api/client';
 import type { BackupExportResponse, BackupImportResponse, NetCheckResponse } from '@/api/types';
 import { Badge, Button, Card, cn, Spinner, useToast } from '@/components/ui';
@@ -1143,6 +1144,13 @@ export function SettingsPage() {
               本项目为非官方协议研究客户端，所有请求由本机直发官方域名，无遥测、无中转。许可边界详见仓库{' '}
               <code>THIRD-PARTY.md</code>。
             </p>
+            <Link
+              to="/settings/about"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand)] hover:underline hover:underline-offset-2"
+            >
+              查看详情
+              <ArrowRight className="size-3.5" />
+            </Link>
           </Card>
         </div>
       )}

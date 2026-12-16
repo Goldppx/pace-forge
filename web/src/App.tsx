@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-
 import { ApiError, api, CONSOLE_AUTH_EVENT } from '@/api/client';
 import { Layout } from '@/components/Layout';
 import { Spinner } from '@/components/ui';
+import { AboutPage } from '@/pages/AboutPage';
 import { AccountsPage } from '@/pages/AccountsPage';
 import { AuditPage } from '@/pages/AuditPage';
 import { DashboardPage } from '@/pages/DashboardPage';
@@ -74,6 +75,7 @@ export default function App() {
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/schedule" element={<SchedulePage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/settings/about" element={<AboutPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
