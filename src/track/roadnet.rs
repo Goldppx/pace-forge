@@ -168,13 +168,17 @@ const WALKABLE: &str = "footway|path|pedestrian|steps|track|service|residential|
 /// 一段路（OSM way 的几何）。
 #[derive(Debug, Clone)]
 pub struct RoadSegment {
-    /// 折线顶点（lat, lon）。
+    /// Polyline vertices (lat, lon), normalized to BD-09 like fences/checkpoints.
     pub points: Vec<(f64, f64)>,
     /// OSM 的道路等级（`residential` 等）。
     pub kind: String,
 }
 
 /// 拉来的路网。
+///
+/// Whether the source is OSM (raw WGS84) or tiles (raw GCJ-02), `segments`
+/// leaving this type are already normalized to BD-09, so downstream clipping,
+/// snapping and re-pinning all work in one coordinate system.
 #[derive(Debug, Clone, Default)]
 pub struct RoadNet {
     /// 全部路段。
@@ -275,8 +279,19 @@ pub fn fetch(bbox: (f64, f64, f64, f64)) -> Result<RoadNet, Error> {
 
     let body = format!("data={}", urlencode(&query));
     let text = overpass_post(&body, "路网")?;
+    let net = parse_osm_response(&text)?;
+    cache_put(bbox, &net);
+    Ok(net)
+}
 
-    let v: Value = serde_json::from_str(&text)
+/// Parse an Overpass response body.
+///
+/// Overpass speaks raw WGS84 while fences/checkpoints/submitted tracks are
+/// BD-09; every vertex is converted at the parse exit so the road graph, the
+/// fence clipping and start/checkpoint snapping share one coordinate system
+/// (the conversion is identity outside China, matching the `coord` module).
+fn parse_osm_response(text: &str) -> Result<RoadNet, Error> {
+    let v: Value = serde_json::from_str(text)
         .map_err(|e| ErrorKind::fence(format!("路网 JSON 解析失败: {e}")))?;
     let elements = v
         .get("elements")
@@ -293,7 +308,7 @@ pub fn fetch(bbox: (f64, f64, f64, f64)) -> Result<RoadNet, Error> {
             .filter_map(|p| {
                 let lat = p.get("lat")?.as_f64()?;
                 let lon = p.get("lon")?.as_f64()?;
-                Some((lat, lon))
+                Some(crate::api::coord::wgs84_to_bd09(lat, lon))
             })
             .collect();
         if pts.len() < 2 {
@@ -317,13 +332,11 @@ pub fn fetch(bbox: (f64, f64, f64, f64)) -> Result<RoadNet, Error> {
         return Err(ErrorKind::fence("该区域 OSM 里没有可用道路".into()));
     }
 
-    let net = RoadNet {
+    Ok(RoadNet {
         source: format!("OSM/Overpass · {} 段", segments.len()),
         mask: None,
         segments,
-    };
-    cache_put(bbox, &net);
-    Ok(net)
+    })
 }
 
 /// 本地文件缓存路径，按 bbox 保留 3 位小数（约 100m 精度）。
@@ -952,6 +965,21 @@ pub fn bbox_of(points: &[(f64, f64)], pad_m: f64) -> (f64, f64, f64, f64) {
     )
 }
 
+/// Bounding box for an Overpass query around a BD-09 ring.
+///
+/// Overpass speaks raw WGS84 while fences/checkpoints are BD-09; feeding the
+/// BD-09 ring straight into `bbox_of` shifts the query window by hundreds of
+/// metres, so convert back to WGS84 first (identity outside China, matching
+/// the `coord` module).
+#[must_use]
+pub fn bbox_of_bd09(points: &[(f64, f64)], pad_m: f64) -> (f64, f64, f64, f64) {
+    let wgs: Vec<(f64, f64)> = points
+        .iter()
+        .map(|&(la, ln)| crate::api::coord::bd09_to_wgs84(la, ln))
+        .collect();
+    bbox_of(&wgs, pad_m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -969,6 +997,70 @@ mod tests {
         assert!(
             !cooling_at(t, t - DOWN_COOLDOWN_MS),
             "到点解冻，重新给 Overpass 机会"
+        );
+    }
+
+    /// Raw WGS84 from OSM must be normalized to BD-09 at the parse exit:
+    /// fences/checkpoints are BD-09, and clipping/snapping raw WGS vertices
+    /// would sit a few hundred metres off.
+    #[test]
+    fn osm_response_normalizes_wgs84_to_bd09() {
+        let (wgs_lat, wgs_lon) = (39.9087_f64, 116.3975_f64);
+        let (bd_lat, bd_lon) = crate::api::coord::wgs84_to_bd09(wgs_lat, wgs_lon);
+        let json = serde_json::json!({
+            "elements": [
+                {"tags": {"highway": "footway"},
+                 "geometry": [
+                     {"lat": wgs_lat, "lon": wgs_lon},
+                     {"lat": wgs_lat + 0.001, "lon": wgs_lon + 0.001}
+                 ]}
+            ]
+        })
+        .to_string();
+
+        let net = parse_osm_response(&json).expect("解析成功");
+        let (lat, lon) = net.segments[0].points[0];
+        assert!(
+            (lat - bd_lat).abs() < 1e-9 && (lon - bd_lon).abs() < 1e-9,
+            "顶点必须是 BD-09"
+        );
+
+        // Old behaviour passed WGS through: the output coincided with the raw
+        // WGS anchor; after normalization the two are hundreds of metres apart.
+        let sep = distance((lat, lon), (wgs_lat, wgs_lon));
+        assert!(
+            sep > 300.0,
+            "归一后的点不该贴在原始 WGS 锚点上（{sep:.0}m）"
+        );
+
+        let second = net.segments[0].points[1];
+        let expected_second = crate::api::coord::wgs84_to_bd09(wgs_lat + 0.001, wgs_lon + 0.001);
+        assert!(
+            (second.0 - expected_second.0).abs() < 1e-9
+                && (second.1 - expected_second.1).abs() < 1e-9
+        );
+    }
+
+    /// The Overpass query window must sit on the WGS84 campus, not on the
+    /// BD-09 shadow a few hundred metres away. Old behaviour passed the BD-09
+    /// ring straight into `bbox_of`, so the window centre coincided with the
+    /// BD-09 anchor; after conversion it must be back near the WGS84 anchor.
+    #[test]
+    fn overpass_bbox_converts_bd09_ring_to_wgs84() {
+        let (wgs_lat, wgs_lon) = (23.05_f64, 113.39_f64);
+        let (bd_lat, bd_lon) = crate::api::coord::wgs84_to_bd09(wgs_lat, wgs_lon);
+        let ring = [(bd_lat, bd_lon), (bd_lat + 0.002, bd_lon + 0.002)];
+        let (la0, lo0, la1, lo1) = bbox_of_bd09(&ring, 60.0);
+        let centre = (f64::midpoint(la0, la1), f64::midpoint(lo0, lo1));
+        let ring_centre = (bd_lat + 0.001, bd_lon + 0.001);
+        let wgs_centre = (wgs_lat + 0.001, wgs_lon + 0.001);
+        assert!(
+            distance(centre, wgs_centre) < 80.0,
+            "window must cover the WGS84 campus"
+        );
+        assert!(
+            distance(centre, ring_centre) > 300.0,
+            "window must not sit on the BD-09 shadow"
         );
     }
 

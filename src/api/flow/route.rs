@@ -15,7 +15,9 @@ pub(super) fn try_route_on_roads(
     log: &mut dyn FnMut(&str),
 ) -> Option<crate::track::fence_route::FenceRoute> {
     use crate::track::roadnet;
-    let bbox = roadnet::bbox_of(fence, 80.0);
+    // Overpass speaks raw WGS84 while the fence is BD-09; bounding the BD-09
+    // ring directly would shift the query window ~500 m off the campus.
+    let bbox = roadnet::bbox_of_bd09(fence, 80.0);
     log("[roads] 拉 OSM 路网…（单端点 10 秒超时）");
     let t0 = std::time::Instant::now();
     let net = match roadnet::fetch(bbox) {

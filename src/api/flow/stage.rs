@@ -518,7 +518,11 @@ pub(super) fn plan_stage(
         // 这一步要白等三次超时才拿不到任何东西。用户明确不要路网，就只读
         // 本地标注禁区，形状与「Overpass 失败后」完全一致。
         let blockers: Vec<Vec<(f64, f64)>> = if p.prefer_roads {
-            let bbox = crate::track::roadnet::bbox_of(&fence_ring, 60.0);
+            // Overpass speaks raw WGS84 while the fence ring is BD-09; the
+            // query window must be converted back or it lands hundreds of
+            // metres away and the building/water outlines come from the wrong
+            // blocks (same fix as the road network bbox in `route.rs`).
+            let bbox = crate::track::roadnet::bbox_of_bd09(&fence_ring, 60.0);
             log("[block] 查 OSM 建筑/水体轮廓…");
             let mut v: Vec<Vec<(f64, f64)>> = Vec::new();
             // **三套坐标系必须归一到 BD-09 才能放进同一个几何判断。**
