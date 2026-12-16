@@ -360,6 +360,16 @@ pub fn start_hour_concentration(records: &[RunRecord], tz_offset_sec: i64) -> (u
 }
 
 /// 离散度：`(均值, 变异系数)`。变异系数 = 标准差 / 均值。
+///
+/// The standard deviation uses the **sample** denominator `n - 1`: these values
+/// are a handful of runs sampled from one account's habit, not the whole
+/// population, so `n - 1` is the unbiased estimator and matches what the
+/// server-side review figures look like. With `n < 2` the estimate is
+/// undefined and the spread is reported as 0.
+///
+/// This is a local audit metric only. It never enters the submit payload, so
+/// the divisor is not tied to the wire protocol — `crosscheck`/`audit` print
+/// the number and stop there.
 #[must_use]
 pub fn dispersion(values: &[f64]) -> (f64, f64) {
     if values.is_empty() {
@@ -369,7 +379,12 @@ pub fn dispersion(values: &[f64]) -> (f64, f64) {
     if mean.abs() < 1e-9 {
         return (mean, 0.0);
     }
-    let var = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len() as f64;
+    let n = values.len();
+    if n < 2 {
+        return (mean, 0.0);
+    }
+    let sq = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>();
+    let var = sq / f64::from(u32::try_from(n - 1).unwrap_or(u32::MAX));
     (mean, var.sqrt() / mean)
 }
 
@@ -414,6 +429,13 @@ fn coverage(a: &[(f64, f64)], b: &[(f64, f64)], radius_m: f64) -> f64 {
 }
 
 /// 两条轨迹的对称重合度：两个方向取小，避免「一条短轨迹整段落在长轨迹里」被算成 100%。
+///
+/// Shape only, no time slice: the comparison never groups points by timestamp
+/// and never splits a track into windows. Two runs of the same route on
+/// different days therefore score as fully overlapping — that is the intended
+/// audit question ("是不是同一条线"), not "同一天同一时段跑了两遍". The CLI line
+/// says so too (`仅空间形状，不含时间对齐`); issue #24 里「已按时间窗切分」的说法与
+/// this behaviour 不符, and the code is the side that stays.
 #[must_use]
 pub fn track_overlap(a: &[(f64, f64)], b: &[(f64, f64)], radius_m: f64) -> f64 {
     coverage(a, b, radius_m).min(coverage(b, a, radius_m))
@@ -546,9 +568,19 @@ mod tests {
     fn dispersion_is_relative_to_mean() {
         let (mean, cv) = dispersion(&[1900.0, 2000.0, 2100.0]);
         assert!((mean - 2000.0).abs() < 1e-9);
-        // 标准差 81.65 / 2000 ≈ 4.08%
-        assert!((cv - 0.0408).abs() < 0.001);
+        // 样本标准差（÷n−1）= 100；100 / 2000 = 5%
+        assert!((cv - 0.05).abs() < 1e-9);
         assert_eq!(dispersion(&[]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn dispersion_uses_the_sample_denominator() {
+        // 与总体口径（÷n）能区分的样本：n=2 时两者差 √2 倍。
+        let (_, cv) = dispersion(&[1000.0, 3000.0]);
+        // 样本标准差 1414.2 / 2000 = 0.7071；总体口径会得到 0.5
+        assert!((cv - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9);
+        // 单样本无从估计离散度，报 0 而不是 NaN。
+        assert_eq!(dispersion(&[2000.0]), (2000.0, 0.0));
     }
 
     #[test]
