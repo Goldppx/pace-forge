@@ -69,6 +69,24 @@ describe('AboutPage', () => {
     expect(text).toContain('THIRD-PARTY.md');
   });
 
+  it('says up front that it is free and open source, and where the code lives', async () => {
+    const { container } = renderAbout();
+    await screen.findByText(/版本 0\.2\.1/, undefined, { timeout: 3000 });
+    const text = container.textContent ?? '';
+
+    // 免费/开源/不销售 是这一块的三个关键词，少一个这块就白写了。
+    expect(text).toContain('完全免费');
+    expect(text).toContain('完全开源');
+    expect(text).toContain('作者不销售本项目');
+    expect(text).toContain('没有付费版');
+    expect(text).toContain('Release');
+
+    // 仓库地址得能点，而且不是新窗口打开。
+    const repo = screen.getByRole('link', { name: PROJECT_URL.replace('https://', '') });
+    expect(repo.getAttribute('href')).toBe(PROJECT_URL);
+    expect(repo.hasAttribute('target')).toBe(false);
+  });
+
   it('links the author and project pages without opening a new window', () => {
     renderAbout();
     const author = screen.getByRole('link', { name: '作者主页' });

@@ -114,6 +114,17 @@ describe('about navigation', () => {
     expect(within(tabbar).queryByRole('link', { name: '关于' })).toBeNull();
   });
 
+  it('puts a full-card 关于 entry at the bottom of the settings page', async () => {
+    renderApp('/settings?tab=appearance');
+    // The bottom card exists on every tab (the security tab has its own slim card
+    // too, so match the explicit label rather than a generic link name).
+    const entry = await screen.findByRole('link', { name: '关于 pace-forge · 免费开源' });
+    expect(entry.getAttribute('href')).toBe('/about');
+    // Whole row is clickable and it is not a settings control.
+    expect(within(entry).queryByRole('checkbox')).toBeNull();
+    expect(within(entry).getByText('免费开源', { exact: false })).toBeTruthy();
+  });
+
   it('keeps a slim settings card whose entry jumps to /about', async () => {
     renderApp('/settings?tab=security');
     const entry = await screen.findByRole('link', { name: /查看详情/ });

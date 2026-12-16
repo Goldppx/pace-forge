@@ -1154,6 +1154,27 @@ export function SettingsPage() {
           </Card>
         </div>
       )}
+      {/* 页面末尾的「关于」入口：手机上侧栏在汉堡抽屉里，设置页里那张卡片又要翻到
+          「安全与关于」标签才看得到，这里给一条任何标签下都在、整卡可点的路。
+          样式按「介绍页入口」做（不是设置项：没有开关、没有 badge），点整块跳 /about。 */}
+      <Link
+        to="/about"
+        aria-label="关于 pace-forge · 免费开源"
+        className="group flex items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-[var(--shadow-card)] transition-colors hover:border-[var(--brand)]/45 hover:bg-[var(--subtle)]"
+      >
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[var(--brand-soft)] text-[var(--brand)]">
+          <Info className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold text-[var(--ink)]">
+            关于 pace-forge · 免费开源
+          </span>
+          <span className="block text-xs text-[var(--muted)]">
+            项目定位、版本与许可边界、致谢名单
+          </span>
+        </span>
+        <ArrowRight className="size-4 shrink-0 text-[var(--muted)] transition-transform group-hover:translate-x-0.5" />
+      </Link>
     </div>
   );
 }
