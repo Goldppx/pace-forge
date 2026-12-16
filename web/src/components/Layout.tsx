@@ -10,6 +10,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -43,12 +44,24 @@ const NAV = [
   { key: 'schedule', to: '/schedule', label: '定时任务', icon: CalendarClock },
 ];
 
-/** 底部 tab：与侧栏同一批入口，但「关于」提到第一位，设置垫底。 */
-const TABS = [
-  { key: 'about', to: '/about', label: '关于', icon: Info },
-  ...NAV,
-  { key: 'settings', to: '/settings', label: '设置', icon: Settings2 },
+/** 底部 tab：只放六个主页面，设置垫底。「关于」改由顶栏 ⓘ 进入。 */
+const TABS = [...NAV, { key: 'settings', to: '/settings', label: '设置', icon: Settings2 }];
+
+/** 手机顶栏中间的页面标题：与路由前缀一一对应。 */
+const PAGE_TITLES: Array<[string, string]> = [
+  ['/dashboard', '监控总览'],
+  ['/run', '刷跑中心'],
+  ['/accounts', '账号管理'],
+  ['/audit', '记录与审计'],
+  ['/schedule', '定时任务'],
+  ['/settings', '设置'],
+  ['/about', '关于'],
 ];
+
+function pageTitleOf(pathname: string): string {
+  const hit = PAGE_TITLES.find(([to]) => pathname === to || pathname.startsWith(`${to}/`));
+  return hit ? hit[1] : 'pace-forge';
+}
 
 function accountHealthRank(a: AccountItem): number {
   if (!a.loggedIn) return 0;
@@ -71,6 +84,7 @@ export function Layout() {
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const { data: overview } = useQuery({
     queryKey: ['overview'],
@@ -105,6 +119,7 @@ export function Layout() {
 
   useEffect(() => {
     setMobileOpen(false);
+    setMoreOpen(false);
   }, [location.pathname]);
 
   useEffect(() => {
@@ -117,6 +132,8 @@ export function Layout() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  const isRunStudio = location.pathname === '/run' || location.pathname.startsWith('/run/');
 
   const isActive = (to: string) =>
     to === '/'
@@ -516,40 +533,139 @@ export function Layout() {
       {/* Main White Floating Sheet */}
       <div className="flex min-w-0 flex-1 flex-col lg:py-2 lg:pr-2">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sheet)] lg:rounded-2xl lg:border">
-          {/* TopBar */}
-          <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)]/85 px-4 backdrop-blur-md sm:px-6">
+          {/* 手机顶栏：单行实色，52px，左侧汉堡 + 中间页面标题 + 右侧三个图标
+              （关于 / 刷新 / 更多）。命令面板、添加账号、外观、退出都收进「更多」，
+              不再把五个按钮平铺在一行。 */}
+          <header className="flex h-[52px] shrink-0 items-center gap-0.5 border-b border-[var(--border)] bg-[var(--surface)] pr-1 pl-0.5 lg:hidden">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11"
+              onClick={() => setMobileOpen(true)}
+              aria-label="打开菜单"
+            >
+              <Menu className="size-5" />
+            </Button>
+            <div className="min-w-0 flex-1 px-0.5">
+              <div className="truncate text-[15px] font-semibold tracking-tight text-[var(--ink)]">
+                {pageTitleOf(location.pathname)}
+              </div>
+            </div>
+            <Link
+              to="/about"
+              aria-label="关于"
+              title="关于 pace-forge"
+              className="flex size-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors active:bg-[var(--subtle)]"
+            >
+              <Info className="size-5" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => void handleGlobalRefresh()}
+              aria-label="刷新"
+              title="刷新全部数据"
+              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[var(--muted)] transition-colors active:bg-[var(--subtle)]"
+            >
+              <RefreshCw className={cn('size-5', refreshing && 'animate-spin')} />
+            </button>
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setMoreOpen((v) => !v)}
+                aria-label="更多"
+                aria-expanded={moreOpen}
+                className="flex size-10 cursor-pointer items-center justify-center rounded-xl text-[var(--muted)] transition-colors active:bg-[var(--subtle)]"
+              >
+                <MoreHorizontal className="size-5" />
+              </button>
+              {moreOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setMoreOpen(false)}
+                    aria-hidden
+                  />
+                  <div className="absolute top-11 right-0 z-40 w-44 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-lg">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setPaletteOpen(true);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-[var(--ink)] active:bg-[var(--subtle)]"
+                    >
+                      <CommandIcon className="size-4 text-[var(--muted)]" />
+                      命令面板
+                      <span className="font-mono-num ml-auto text-[10px] text-[var(--muted)]">
+                        ⌘K
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        navigate('/accounts?create=1');
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-[var(--ink)] active:bg-[var(--subtle)]"
+                    >
+                      <Plus className="size-4 text-[var(--muted)]" />
+                      添加账号
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setMode(resolved === 'dark' ? 'light' : 'dark');
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-[var(--ink)] active:bg-[var(--subtle)]"
+                    >
+                      {resolved === 'dark' ? (
+                        <Sun className="size-4 text-[var(--muted)]" />
+                      ) : (
+                        <Moon className="size-4 text-[var(--muted)]" />
+                      )}
+                      {resolved === 'dark' ? '切到浅色外观' : '切到深色外观'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        void handleLogout();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-[var(--danger-text)] active:bg-[var(--subtle)]"
+                    >
+                      <LogOut className="size-4" />
+                      退出当前账号
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </header>
+
+          {/* 桌面顶栏 */}
+          <header className="hidden h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-4 sm:px-6 lg:flex">
             <div className="flex min-w-0 items-center gap-2.5">
               <Button
                 variant="ghost"
                 size="icon"
-                className="lg:hidden"
-                onClick={() => setMobileOpen(true)}
-                aria-label="打开菜单"
+                onClick={() => setCollapsed((v) => !v)}
+                aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
               >
-                <Menu className="size-4" />
+                {collapsed ? (
+                  <PanelLeftOpen className="size-4" />
+                ) : (
+                  <PanelLeftClose className="size-4" />
+                )}
               </Button>
-              <span className="hidden lg:block">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setCollapsed((v) => !v)}
-                  aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
-                >
-                  {collapsed ? (
-                    <PanelLeftOpen className="size-4" />
-                  ) : (
-                    <PanelLeftClose className="size-4" />
-                  )}
-                </Button>
-              </span>
 
-              <span className="hidden items-center gap-1.5 rounded-full border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-[var(--brand-text)] sm:inline-flex">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-[var(--brand-text)]">
                 <span className="size-1.5 rounded-full bg-[var(--brand)] pulse-dot" />
                 <span>协议基线 7.4.21</span>
               </span>
 
               <span
-                className="hidden items-center gap-1.5 rounded-lg bg-[var(--subtle)] px-2.5 py-1 text-[11px] whitespace-nowrap text-[var(--muted)] sm:inline-flex"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--subtle)] px-2.5 py-1 text-[11px] whitespace-nowrap text-[var(--muted)]"
                 title={
                   egress?.ok
                     ? `公网出口 IP（${egress.source}）${egress.proxy ? ` · ${egress.proxy}` : ''}`
@@ -571,8 +687,8 @@ export function Layout() {
                 title="命令面板（Ctrl/⌘ + K）"
               >
                 <CommandIcon className="size-3.5" />
-                <span className="hidden sm:inline">命令</span>
-                <kbd className="hidden rounded border border-[var(--border)] px-1 text-[10px] text-[var(--muted)] sm:inline">
+                <span>命令</span>
+                <kbd className="rounded border border-[var(--border)] px-1 text-[10px] text-[var(--muted)]">
                   ⌘K
                 </kbd>
               </Button>
@@ -583,11 +699,11 @@ export function Layout() {
                 disabled={refreshing}
               >
                 <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
-                <span className="hidden sm:inline">刷新</span>
+                <span>刷新</span>
               </Button>
               <Button variant="primary" size="sm" onClick={() => navigate('/accounts?create=1')}>
                 <Plus className="size-3.5" />
-                <span className="hidden sm:inline">添加账号</span>
+                <span>添加账号</span>
               </Button>
               <Button
                 variant="ghost"
@@ -605,23 +721,27 @@ export function Layout() {
 
           {/* Content Scroll Area */}
           <main className="thin-scrollbar min-h-0 flex-1 overflow-x-clip overflow-y-auto">
-            <div className="above-tabbar mx-auto w-full max-w-6xl p-4 sm:p-6 lg:p-8">
+            {/* 底栏是 main 的兄弟节点、不覆盖内容。刷跑中心的操作条在页面里
+                用 sticky 贴底，所以它这一页不给底部留白，滚到底刚好贴住。 */}
+            <div
+              className={cn(
+                'mx-auto w-full max-w-6xl px-4 pt-3 sm:px-6 sm:pt-4 lg:p-8',
+                isRunStudio ? 'pb-0 lg:pb-8' : 'pb-4 lg:pb-8',
+              )}
+            >
               <ErrorBoundary resetKey={location.pathname}>
                 <Outlet />
               </ErrorBoundary>
             </div>
           </main>
 
-          {/* Mobile Tab Bar：手机上没有侧栏，主入口常驻底部 */}
+          {/* Mobile Tab Bar：六个主页面 + 设置，56px 实色底栏，靠顶部 2px 指示条
+              标当前页。「关于」已挪到顶栏 ⓘ，不再占 tab。 */}
           <nav
             aria-label="主导航"
-            className="pb-safe shrink-0 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md lg:hidden"
+            className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom,0px)] lg:hidden"
           >
-            {/* 七个 tab（关于排第一）：390 宽每格 56px，320 宽只剩 46px，所以图标
-                18→16px（≤352 宽 15px）、标签 10→9.5px（≤352 宽 8.5px，最长那条
-                「记录与审计」仍留 3px 余量），并给每格 44px 最小可点宽度。不隐藏、
-                也不折成「更多」。 */}
-            <div className="flex h-[52px] items-stretch">
+            <div className="flex h-14 items-stretch">
               {TABS.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item.to);
@@ -631,25 +751,20 @@ export function Layout() {
                     to={item.to}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'relative flex min-w-[44px] flex-1 basis-0 flex-col items-center justify-center gap-0.5 transition-colors active:bg-[var(--subtle)]',
-                      active ? 'text-[var(--ink)]' : 'text-[var(--muted)]',
+                      'relative flex min-w-[44px] flex-1 basis-0 flex-col items-center justify-center gap-1 transition-colors active:bg-[var(--subtle)]',
+                      active ? 'text-[var(--brand-text)]' : 'text-[var(--muted)]',
                     )}
                   >
                     <span
                       className={cn(
-                        'absolute top-0 h-[2px] w-5 rounded-full transition-opacity',
+                        'absolute top-0 h-[2px] w-8 rounded-b-full transition-opacity',
                         active ? 'bg-[var(--brand)] opacity-100' : 'opacity-0',
                       )}
                     />
-                    <Icon
-                      className={cn(
-                        'size-4 shrink-0 max-[352px]:size-[15px]',
-                        active && 'text-[var(--brand-text)]',
-                      )}
-                    />
+                    <Icon className="size-5 shrink-0" />
                     <span
                       className={cn(
-                        'max-w-full truncate text-[9.5px] leading-none max-[352px]:text-[8.5px]',
+                        'max-w-full truncate text-[10px] leading-none',
                         active && 'font-semibold',
                       )}
                     >
