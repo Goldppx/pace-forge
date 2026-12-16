@@ -40,7 +40,9 @@ import type {
 import { LeafletMap } from '@/components/LeafletMap';
 import { LogView } from '@/components/LogView';
 import { PaceCurveChart } from '@/components/PaceCurveChart';
+import { RunFailureCard } from '@/components/RunFailureCard';
 import { Badge, Button, Card, cn, Modal, useToast } from '@/components/ui';
+import { splitErrorPayload, summarizeError } from '@/lib/apiError';
 import {
   type CoordLatLng,
   checkpointsCentroidGcj,
@@ -302,6 +304,9 @@ export function RunStudioPage() {
     initialDraft.planResult ?? null,
   );
   const [runResult, setRunResult] = useState<RunResponse | null>(null);
+  // A failed submit folds the whole log into `error`; the toast keeps one line,
+  // the log moves into its own card.
+  const [runFailure, setRunFailure] = useState<{ head: string; logs: string[] } | null>(null);
   // 生成/提交完要把结果滚进视野：手机上结果卡片在页面最底下，不滚根本看不见。
   const planResultRef = useRef<HTMLDivElement | null>(null);
   const runResultRef = useRef<HTMLDivElement | null>(null);
@@ -670,14 +675,14 @@ export function RunStudioPage() {
   }, [planResult]);
 
   useEffect(() => {
-    if (!runResult) return;
+    if (!runResult && !runFailure) return;
     const node = runResultRef.current;
     if (!node) return;
     const id = window.requestAnimationFrame(() => {
       node.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'nearest' });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [runResult]);
+  }, [runResult, runFailure]);
 
   const handleSmartRecommend = async (useOptimalDistance = false) => {
     setRecommendLoading(true);
@@ -1061,9 +1066,15 @@ export function RunStudioPage() {
         }
       }
       const res = await api.plan(payload);
-      setPlanResult(res);
+      // The failure box only keeps the reason; the log belongs to the LogView below it.
+      const failure = splitErrorPayload(res.error ?? '');
+      const normalized =
+        failure.logs.length > 0
+          ? { ...res, error: failure.head, logs: [...failure.logs, ...(res.logs ?? [])] }
+          : res;
+      setPlanResult(normalized);
       if (res.ok === false) {
-        toast.push(res.error || '轨迹生成失败，请查看下方日志', 'error');
+        toast.push(summarizeError(failure.head || '轨迹生成失败，请查看下方日志'), 'error');
         return;
       }
       if (res.fence) setFence(res.fence);
@@ -1081,7 +1092,10 @@ export function RunStudioPage() {
         toast.push('轨迹生成完成，零警告自检通过', 'success');
       }
     } catch (err) {
-      toast.push(err instanceof Error ? err.message : '生成轨迹失败', 'error');
+      const raw = err instanceof Error ? err.message : '生成轨迹失败';
+      const { head, logs } = splitErrorPayload(raw);
+      toast.push(summarizeError(head || '生成轨迹失败'), 'error');
+      if (logs.length > 0) setPlanResult({ ok: false, error: head, logs });
     } finally {
       setPlanLoading(false);
     }
@@ -1122,6 +1136,7 @@ export function RunStudioPage() {
   const handleSubmitRun = async () => {
     if (!confirmState) return;
     setSubmitLoading(true);
+    setRunFailure(null);
     try {
       const res = await api.run(
         buildPayload(confirmState.dist, confirmState.dur, confirmState.startPreview?.startMs),
@@ -1138,7 +1153,11 @@ export function RunStudioPage() {
         res.submitted ? 'success' : 'warn',
       );
     } catch (err) {
-      toast.push(err instanceof Error ? err.message : '提交失败', 'error');
+      // `error` is "reason\n---\n<log>": toast takes the reason, the card takes the log.
+      const raw = err instanceof Error ? err.message : '提交失败';
+      const { head, logs } = splitErrorPayload(raw);
+      toast.push(summarizeError(head || '提交失败'), 'error');
+      if (logs.length > 0) setRunFailure({ head: head || '提交失败', logs });
     } finally {
       setSubmitLoading(false);
     }
@@ -2401,6 +2420,15 @@ export function RunStudioPage() {
       {/* Submit Result */}
 
       <div ref={runResultRef} className="scroll-mt-3">
+        {runFailure && (
+          <div className="mb-3">
+            <RunFailureCard
+              head={runFailure.head}
+              logs={runFailure.logs}
+              onDismiss={() => setRunFailure(null)}
+            />
+          </div>
+        )}
         {runResult && (
           <Card className="border-[var(--brand-border)] p-5">
             <div className="flex items-center justify-between gap-2">

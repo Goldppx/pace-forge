@@ -264,7 +264,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         role="status"
         aria-live="polite"
         aria-atomic="false"
-        className="pointer-events-none fixed right-4 bottom-4 z-[60] flex max-w-md flex-col gap-2"
+        className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[calc(100vw-2rem)] min-w-0 max-w-[min(28rem,calc(100vw-2rem))] flex-col gap-2"
       >
         {items.map((item) => {
           const Icon =
@@ -290,7 +290,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               )}
             >
               <Icon className="mt-0.5 size-4 shrink-0" />
-              <span className="flex-1 leading-relaxed whitespace-pre-wrap">{item.message}</span>
+              {/* A toast is a summary: clamp long bodies so a log can never push the box off screen. */}
+              <span className="line-clamp-6 min-w-0 flex-1 leading-relaxed break-words whitespace-pre-wrap">
+                {item.message}
+              </span>
               <button
                 type="button"
                 onClick={() => dismiss(item.id)}
