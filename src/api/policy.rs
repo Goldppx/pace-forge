@@ -526,6 +526,12 @@ fn parse_window_endpoint(v: &Value) -> Option<String> {
     } else {
         raw_ms
     };
+    // 只认 2001-09～2096-10 这段纪元（1e12～4e12 ms）。更小的数字多半是占位或
+    // 误填字段，照单全收会算出一个看着很正常的假窗口，反而让提交前的时段预检
+    // 把本来能跑的时间拦掉。宁可回 `None`，按「不判断」处理。
+    if !(1_000_000_000_000..=4_000_000_000_000).contains(&ms) {
+        return None;
+    }
     let tz_min = crate::api::start_time::default_tz_offset_min();
     let secs = (ms + tz_min * 60_000).div_euclid(1000).rem_euclid(86_400);
     Some(format!(
@@ -672,6 +678,30 @@ mod tests {
                 "data": [{"randomValidTimes": [{"startTime": "25:00:00", "endTime": "22:00:00"}]}]
             })),
             None
+        );
+    }
+
+    #[test]
+    fn junk_timestamps_do_not_fabricate_a_window() {
+        // 占位数字（0/1/999）换不成真实时刻，不能拼出一个看着正常的窗口。
+        assert_eq!(
+            parse_valid_time_window(&json!({
+                "data": [{"randomValidTimes": [{"startTime": 1, "endTime": 2}]}]
+            })),
+            None
+        );
+        assert_eq!(
+            parse_valid_time_window(&json!({
+                "data": [{"randomValidTimes": [{"startTime": 999, "endTime": 1_000}]}]
+            })),
+            None
+        );
+        // 秒级戳仍在范围内，正常换算。
+        assert_eq!(
+            parse_valid_time_window(&json!({
+                "data": [{"randomValidTimes": [{"startTime": 1_797_373_800i64, "endTime": 1_797_429_659i64}]}]
+            })),
+            Some(("06:30:00".into(), "22:00:59".into()))
         );
     }
 
