@@ -93,6 +93,34 @@ class StagedSecretsTest(unittest.TestCase):
                     self.assertIn(f"{self.path.name}:2: OpenAI/DeepSeek", result.stdout)
                     self.assertNotIn(FAKE_KEY, result.stdout + result.stderr)
 
+    def test_detects_mail_auth_code_assignments(self) -> None:
+        # 163/126 授权码只有被赋值时才算凭证；单独一串 16 位大写字母是噪声。
+        # 夹具分片拼接，免得本文件自己成为命中项。
+        first = "smtp_pass = " + "ABCD1234" + "EFGH5678"
+        second = "授权码: " + "ZZYYXXWW" + "VVUU9988"
+        self.path.write_text(f"{first}\n{second}\n", encoding="utf-8")
+        self.git("add", self.path.name)
+
+        result = self.scan("--staged")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{self.path.name}:1: 邮箱授权码", result.stdout)
+        self.assertIn(f"{self.path.name}:2: 邮箱授权码", result.stdout)
+        self.assertNotIn("ABCD1234EFGH5678", result.stdout + result.stderr)
+
+    def test_committed_test_keystore_is_allowlisted(self) -> None:
+        # 仓库里已提交的测试签名 keystore 是公开的固定口令，不该拦提交流程。
+        # 内容故意写成可解码的 ASCII，否则「解不出文本就跳过」会让这条测试空转。
+        keystore = self.repo / "android" / "keystore" / "pace-forge-test.jks"
+        keystore.parent.mkdir(parents=True)
+        keystore.write_text(
+            "CN=pace-forge test build 13800000000 smtp_pass = " + "ABCD1234" + "EFGH5678",
+            encoding="utf-8",
+        )
+        self.git("add", "-f", str(keystore.relative_to(self.repo)))
+
+        result = self.scan("--staged")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_git_commit_runs_pre_commit_hook(self) -> None:
         source = WINDOWS_HOOK if os.name == "nt" else HOOK
         if os.name == "nt":

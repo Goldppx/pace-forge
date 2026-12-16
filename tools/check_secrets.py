@@ -27,7 +27,7 @@ SKIP_SUFFIX = {
 }
 
 PATTERNS = [
-    # GitHub 老式 PAT / 细粒度 token
+    # GitHub 老式 PAT（ghp_/gho_/ghu_/ghs_/ghr_）与细粒度 token
     (
         re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"),
         "GitHub token",
@@ -39,6 +39,13 @@ PATTERNS = [
         "OpenAI/DeepSeek 风格 key",
     ),
     (re.compile(r"glpat-[A-Za-z0-9_-]{20,}"), "GitLab token"),
+    # 163/126 邮箱授权码：16 位左右的纯 alnum，只在被赋值的语境里才算
+    (
+        re.compile(
+            r"(?i)(?:auth_?code|smtp_?pass|mail_?pass|授权码)\s*[:=]\s*[\"']?[A-Za-z0-9]{8,24}"
+        ),
+        "邮箱授权码/口令赋值",
+    ),
     # 私钥块
     (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----"), "私钥"),
     # 11 位手机号：前后都不能是数字，避免把 13 位毫秒戳拦下来
@@ -47,6 +54,11 @@ PATTERNS = [
 
 # 只放行命中的示例号码。同一行出现示例值时，仍要检查其他命中项。
 EXAMPLE_PHONE_NUMBERS = {"13812348888", "13800000000", "13900000000"}
+
+# 已提交的测试签名 keystore：口令固定为 `paceforge`、只用于本地与 CI 打包，
+# 不是发布凭证（android/README.md 已声明不可对外分发）。文件本身是二进制，
+# 扫它只会得到噪声命中，所以整条路径放行。
+ALLOWED_PATHS = {"android/keystore/pace-forge-test.jks"}
 
 # 校验和、内容哈希这类长十六进制串里会出现「像手机号」的子串，先跳过
 HEX_TOKEN = re.compile(r"[0-9a-f]{24,}")
@@ -103,6 +115,8 @@ def scan(paths: list[Path], staged: dict[Path, str] | None = None) -> list[str]:
     hits: list[str] = []
     for p in paths:
         if p.suffix.lower() in SKIP_SUFFIX:
+            continue
+        if p.as_posix() in ALLOWED_PATHS:
             continue
         try:
             if staged is not None:
