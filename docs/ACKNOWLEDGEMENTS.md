@@ -44,7 +44,7 @@ pace-forge 不是我一个人写出来的。协议结论、轨迹模型和控制
 
 `src/api/gt4.rs`、`src/api/gt4image.rs`、`src/api/cheat.rs`、`src/api/guard.rs` 四个文件衍生自 NekoSportsWorldTool（CC BY-NC 4.0），按该协议分发，禁止商业使用，引用范围见 THIRD-PARTY.md。
 
-控制台运行时依赖（Naive UI 及其传递依赖、ECharts 与它内含的 d3）的许可文本随 `app.js` 一起打包，`THIRD-PARTY-LICENSES/WebConsole-Runtime.txt` 是逐项核对后的版本。
+控制台运行时依赖（React 生态、Leaflet 等，逐项清单见 [THIRD-PARTY.md](../THIRD-PARTY.md)「控制台前端运行时依赖」一节）的许可文本随 `app.js` 一起打包，`THIRD-PARTY-LICENSES/WebConsole-Runtime.txt` 是逐项核对后的版本。
 
 ---
 
