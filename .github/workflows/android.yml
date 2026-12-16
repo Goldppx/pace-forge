@@ -67,6 +67,27 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      # The APK embeds web/dist through rust-embed. Rebuild it here with this
+      # commit's short sha so the shipped console can name itself on the
+      # settings page; the committed dist stays on the `dev` fallback that the
+      # CI frontend gate pins byte for byte.
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build the console with this commit's build id
+        working-directory: web
+        run: |
+          set -euo pipefail
+          SHORT="${GITHUB_SHA:0:7}"
+          pnpm install --frozen-lockfile
+          VITE_BUILD_ID="$SHORT" pnpm run build
+          grep -q "$SHORT" dist/assets/app.js
+
       - name: Build the server for arm64 and x86_64
         run: |
           set -euo pipefail

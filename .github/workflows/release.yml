@@ -118,10 +118,11 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Build console frontend
         shell: bash
+        # Stamp the short sha so a bug report can name the exact bundle.
         run: |
           cd web
           pnpm install --frozen-lockfile
-          pnpm run build
+          VITE_BUILD_ID="${GITHUB_SHA:0:7}" pnpm run build
       # Windows 是主用户平台（#86）：集成测试（golden / CLI 退出码 / crosscheck）
       # 不能只在 Linux 跑。网络探针测试带 #[ignore]，--workspace 离线安全。
       - name: Run workspace tests

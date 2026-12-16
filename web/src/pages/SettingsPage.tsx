@@ -23,6 +23,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '@/api/client';
 import type { BackupExportResponse, BackupImportResponse, NetCheckResponse } from '@/api/types';
 import { Badge, Button, Card, cn, Spinner, useToast } from '@/components/ui';
+import { buildLabel } from '@/lib/buildInfo';
 import { type ThemeMode, useTheme } from '@/lib/theme';
 
 type SettingsTab = 'appearance' | 'device' | 'network' | 'backup' | 'security';
@@ -322,7 +323,7 @@ export function SettingsPage() {
       <div>
         <h1 className="text-xl font-bold tracking-tight text-[var(--ink)]">系统设置</h1>
         <p className="text-xs text-[var(--muted)]">
-          当前账号：{overview?.current?.label || '未登录'} · 版本 v{overview?.version || '—'}
+          当前账号：{overview?.current?.label || '未登录'} · {buildLabel(overview?.version)}
         </p>
       </div>
 
@@ -1132,7 +1133,7 @@ export function SettingsPage() {
               关于 pace-forge
             </div>
             <div className="flex flex-wrap gap-2">
-              <Badge tone="neutral">版本 v{overview?.version || '—'}</Badge>
+              <Badge tone="neutral">{buildLabel(overview?.version)}</Badge>
               <Badge tone="info">协议基线 7.4.30</Badge>
               <Badge tone="neutral">前端 React 19 + TypeScript + Tailwind v4</Badge>
               <Badge tone="warn">混合许可：主体 MIT + 4 个核心文件 CC BY-NC 4.0（禁止商用）</Badge>

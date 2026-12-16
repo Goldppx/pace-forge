@@ -56,6 +56,10 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
         settings.setAllowFileAccess(false);
+        // The console is served from 127.0.0.1, but the HTTP cache outlives an
+        // APK upgrade: a stale app.js from an older build would keep rendering
+        // the old UI even though the new bundle is inside this very package.
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         // 页面换肤时通过 pfShell.setTheme 同步系统栏，别让顶部留一条对不上的色带。
         web.addJavascriptInterface(new ShellBridge(), "pfShell");
         web.setWebViewClient(
@@ -99,6 +103,10 @@ public final class MainActivity extends Activity {
                 if (ready) {
                     status.setVisibility(View.GONE);
                     web.setVisibility(View.VISIBLE);
+                    // Drop whatever the previous install cached and reload from
+                    // the bundle we just unpacked, so the first frame cannot be
+                    // an old build of the console.
+                    web.clearCache(true);
                     web.loadUrl("http://127.0.0.1:" + port + "/");
                 } else {
                     status.setText("本地服务没起来。日志："

@@ -29,6 +29,7 @@ import { CommandPalette } from '@/components/CommandPalette';
 import { ConnectionBanner } from '@/components/ConnectionBanner';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button, cn, useToast } from '@/components/ui';
+import { buildLabelCompact } from '@/lib/buildInfo';
 import type { Command } from '@/lib/command';
 import { useTheme } from '@/lib/theme';
 import { formatCooldown, useLiveCooldown } from '@/lib/useCooldown';
@@ -421,7 +422,7 @@ export function Layout() {
 
         {!isCompact && (
           <div className="font-mono-num flex items-center justify-between px-1 text-[11px] text-[var(--muted)]">
-            <span>{overview?.version ? `v${overview.version}` : 'v—'}</span>
+            <span>{buildLabelCompact(overview?.version)}</span>
             <span>{overview?.authEnabled ? '口令保护' : '仅限本机'}</span>
           </div>
         )}
