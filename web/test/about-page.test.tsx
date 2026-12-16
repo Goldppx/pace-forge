@@ -34,7 +34,7 @@ function renderAbout() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/settings/about']}>
+      <MemoryRouter initialEntries={['/about']}>
         <AboutPage />
       </MemoryRouter>
     </QueryClientProvider>,

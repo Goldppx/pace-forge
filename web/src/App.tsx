@@ -75,7 +75,9 @@ export default function App() {
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/schedule" element={<SchedulePage />} />
         <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/settings/about" element={<AboutPage />} />
+        <Route path="/about" element={<AboutPage />} />
+        {/* 旧书签防失效：关于页已从设置子路由独立成 /about。 */}
+        <Route path="/settings/about" element={<Navigate to="/about" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

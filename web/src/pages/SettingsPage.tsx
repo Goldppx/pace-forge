@@ -1145,7 +1145,7 @@ export function SettingsPage() {
               <code>THIRD-PARTY.md</code>。
             </p>
             <Link
-              to="/settings/about"
+              to="/about"
               className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand)] hover:underline hover:underline-offset-2"
             >
               查看详情

@@ -6,6 +6,7 @@ import {
   Command as CommandIcon,
   Globe,
   House,
+  Info,
   LogOut,
   Menu,
   Moon,
@@ -378,6 +379,23 @@ export function Layout() {
         >
           <Settings2 className="size-4 shrink-0" />
           {!isCompact && <span>系统设置</span>}
+        </Link>
+
+        {/* 关于是独立页（/about），与设置平级。移动端底部 tab 保持 6 个不塞第 7 个，
+            抽屉复用 sidebarContent，所以这里加一条即可在汉堡菜单里点到。 */}
+        <Link
+          to="/about"
+          title={isCompact ? '关于' : undefined}
+          className={cn(
+            'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-colors',
+            isCompact && 'justify-center px-0',
+            isActive('/about')
+              ? 'border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+              : 'border border-transparent text-[var(--muted)] hover:bg-[var(--subtle)] hover:text-[var(--ink)]',
+          )}
+        >
+          <Info className="size-4 shrink-0" />
+          {!isCompact && <span>关于</span>}
         </Link>
       </div>
 
