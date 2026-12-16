@@ -362,96 +362,107 @@ export function SchedulePage() {
         <>
           {/* 手机：一条计划一张卡，改槽位不用横向拖动 */}
           <div className="space-y-2.5 md:hidden">
-            {plans.map((p) => (
-              <Card key={p.uid} className="p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-[var(--ink)]">
-                      {p.account?.label || p.account?.name || p.uid}
+            {plans.map((p) => {
+              // Per-row ids must be unique: a fixed sample id would make every
+              // card's label jump to the first input once there are two plans.
+              const sid = p.uid.replace(/[^a-zA-Z0-9_-]/g, '');
+              return (
+                <Card key={p.uid} className="p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-[var(--ink)]">
+                        {p.account?.label || p.account?.name || p.uid}
+                      </div>
+                      <div className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
+                        {p.distanceLo.toFixed(1)}–{p.distanceHi.toFixed(1)} km ·{' '}
+                        {p.durationLo.toFixed(0)}–{p.durationHi.toFixed(0)} min · {p.mode}
+                        {p.mode.startsWith('stadium') ? ` · ${p.lane} 道` : ''}
+                      </div>
                     </div>
-                    <div className="font-mono-num mt-0.5 text-[11px] text-[var(--muted)]">
-                      {p.distanceLo.toFixed(1)}–{p.distanceHi.toFixed(1)} km ·{' '}
-                      {p.durationLo.toFixed(0)}–{p.durationHi.toFixed(0)} min · {p.mode}
-                      {p.mode.startsWith('stadium') ? ` · ${p.lane} 道` : ''}
+                    <div className="flex shrink-0 items-center gap-2">
+                      {p.today ? (
+                        <Badge tone={STATUS_TONE[p.today.status] ?? 'neutral'}>
+                          {STATUS_TEXT[p.today.status] ?? p.today.status}
+                        </Badge>
+                      ) : null}
+                      <label
+                        htmlFor={`f-schedule-${sid}-enabled`}
+                        className="flex items-center gap-1 text-[11px] text-[var(--muted)]"
+                      >
+                        <input
+                          id={`f-schedule-${sid}-enabled`}
+                          type="checkbox"
+                          checked={p.enabled}
+                          onChange={(e) => patch(p.uid, { enabled: e.target.checked })}
+                          aria-label={`启用 ${p.uid}`}
+                          className="size-4"
+                        />
+                        启用
+                      </label>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {p.today ? (
-                      <Badge tone={STATUS_TONE[p.today.status] ?? 'neutral'}>
-                        {STATUS_TEXT[p.today.status] ?? p.today.status}
-                      </Badge>
-                    ) : null}
+
+                  <div className="mt-3 grid grid-cols-2 gap-2">
                     <label
-                      htmlFor="f-schedulepage-373"
-                      className="flex items-center gap-1 text-[11px] text-[var(--muted)]"
+                      htmlFor={`f-schedule-${sid}-slot`}
+                      className="text-[11px] text-[var(--muted)]"
                     >
+                      槽位
                       <input
-                        id="f-schedulepage-373"
-                        type="checkbox"
-                        checked={p.enabled}
-                        onChange={(e) => patch(p.uid, { enabled: e.target.checked })}
-                        aria-label={`启用 ${p.uid}`}
-                        className="size-4"
+                        id={`f-schedule-${sid}-slot`}
+                        value={p.slot}
+                        onChange={(e) => patch(p.uid, { slot: e.target.value })}
+                        className="mt-1 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono-num text-[var(--ink)]"
                       />
-                      启用
+                    </label>
+                    <label
+                      htmlFor={`f-schedule-${sid}-days`}
+                      className="text-[11px] text-[var(--muted)]"
+                    >
+                      星期
+                      <input
+                        id={`f-schedule-${sid}-days`}
+                        value={p.daysOfWeek}
+                        onChange={(e) => patch(p.uid, { daysOfWeek: e.target.value })}
+                        className="mt-1 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono-num text-[var(--ink)]"
+                      />
                     </label>
                   </div>
-                </div>
 
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <label htmlFor="f-schedulepage-387" className="text-[11px] text-[var(--muted)]">
-                    槽位
-                    <input
-                      id="f-schedulepage-387"
-                      value={p.slot}
-                      onChange={(e) => patch(p.uid, { slot: e.target.value })}
-                      className="mt-1 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono-num text-[var(--ink)]"
-                    />
-                  </label>
-                  <label htmlFor="f-schedulepage-395" className="text-[11px] text-[var(--muted)]">
-                    星期
-                    <input
-                      id="f-schedulepage-395"
-                      value={p.daysOfWeek}
-                      onChange={(e) => patch(p.uid, { daysOfWeek: e.target.value })}
-                      className="mt-1 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono-num text-[var(--ink)]"
-                    />
-                  </label>
-                </div>
-
-                <div className="mt-2.5 grid grid-cols-2 gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void rowAction(p.uid, 'run')}
-                    className="h-10"
-                  >
-                    <Play className="size-3.5" /> 立即
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void rowAction(p.uid, 'skip')}
-                    className="h-10"
-                  >
-                    <SkipForward className="size-3.5" /> 跳过
-                  </Button>
-                </div>
-                <div className="mt-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => removePlan(p.uid)}
-                    className="h-9 w-full text-[var(--danger-text)]"
-                  >
-                    <Trash2 className="size-3.5" /> 移除这条计划
-                  </Button>
-                </div>
-              </Card>
-            ))}
+                  <div className="mt-2.5 grid grid-cols-2 gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void rowAction(p.uid, 'run')}
+                      className="h-10"
+                    >
+                      <Play className="size-3.5" /> 立即
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void rowAction(p.uid, 'skip')}
+                      className="h-10"
+                    >
+                      <SkipForward className="size-3.5" /> 跳过
+                    </Button>
+                  </div>
+                  <div className="mt-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => removePlan(p.uid)}
+                      className="h-9 w-full text-[var(--danger-text)]"
+                    >
+                      <Trash2 className="size-3.5" /> 移除这条计划
+                    </Button>
+                  </div>
+                </Card>
+              );
+            })}
           </div>
 
           <Card className="hidden overflow-x-auto md:block">
