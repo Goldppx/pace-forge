@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* dist/ holds the previous build. Without this, Tailwind's automatic content
+   detection reads the stale bundle and resurrects utilities we already deleted,
+   which desyncs the committed dist from a clean rebuild in CI. */
+@source not "../dist";
+
 @custom-variant dark (&:is(.dark *));
 
 /* =====================================================================
