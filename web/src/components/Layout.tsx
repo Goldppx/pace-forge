@@ -44,7 +44,7 @@ const NAV = [
   { key: 'schedule', to: '/schedule', label: '定时任务', icon: CalendarClock },
 ];
 
-/** 底部 tab：七个入口一个不少，「关于」排第一，设置垫底（顶栏 ⓘ 是同一入口）。 */
+/** 底部 tab：与侧栏同一批入口，但「关于」提到第一位，设置垫底。 */
 const TABS = [
   { key: 'about', to: '/about', label: '关于', icon: Info },
   ...NAV,
@@ -725,8 +725,8 @@ export function Layout() {
 
           {/* Content Scroll Area */}
           <main className="thin-scrollbar min-h-0 flex-1 overflow-x-clip overflow-y-auto">
-            {/* 底栏是 main 的兄弟节点、不覆盖内容。刷跑中心的操作条在页面里
-                用 sticky 贴底，所以它这一页不给底部留白，滚到底刚好贴住。 */}
+            {/* 底栏是 main 的兄弟节点、不覆盖内容。刷跑中心的操作条在页面里用
+                sticky 贴底，所以这一页不给底部留白，滚到底刚好贴住。 */}
             <div
               className={cn(
                 'mx-auto w-full max-w-6xl px-4 pt-3 sm:px-6 sm:pt-4 lg:p-8',
@@ -739,14 +739,16 @@ export function Layout() {
             </div>
           </main>
 
-          {/* Mobile Tab Bar：七个 tab 一个不少、每格均分，靠缩小图标与字号解决拥挤：
-              390 宽每格 56px / 图标 16px / 字号 9.5px，≤352 宽 46px / 15px / 8.5px，
-              每格最小可点宽度 44px。不隐藏、也不折成「更多」。 */}
+          {/* Mobile Tab Bar：手机上没有侧栏，主入口常驻底部 */}
           <nav
             aria-label="主导航"
-            className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom,0px)] lg:hidden"
+            className="pb-safe shrink-0 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md lg:hidden"
           >
-            <div className="flex h-14 items-stretch">
+            {/* 七个 tab（关于排第一）：390 宽每格 56px，320 宽只剩 46px，所以图标
+                18→16px（≤352 宽 15px）、标签 10→9.5px（≤352 宽 8.5px，最长那条
+                「记录与审计」仍留 3px 余量），并给每格 44px 最小可点宽度。不隐藏、
+                也不折成「更多」。 */}
+            <div className="flex h-[52px] items-stretch">
               {TABS.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item.to);
@@ -756,17 +758,22 @@ export function Layout() {
                     to={item.to}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'relative flex min-w-[44px] flex-1 basis-0 flex-col items-center justify-center gap-1 transition-colors active:bg-[var(--subtle)]',
-                      active ? 'text-[var(--brand-text)]' : 'text-[var(--muted)]',
+                      'relative flex min-w-[44px] flex-1 basis-0 flex-col items-center justify-center gap-0.5 transition-colors active:bg-[var(--subtle)]',
+                      active ? 'text-[var(--ink)]' : 'text-[var(--muted)]',
                     )}
                   >
                     <span
                       className={cn(
-                        'absolute top-0 h-[2px] w-8 rounded-b-full transition-opacity',
+                        'absolute top-0 h-[2px] w-5 rounded-full transition-opacity',
                         active ? 'bg-[var(--brand)] opacity-100' : 'opacity-0',
                       )}
                     />
-                    <Icon className="size-4 shrink-0 max-[352px]:size-[15px]" />
+                    <Icon
+                      className={cn(
+                        'size-4 shrink-0 max-[352px]:size-[15px]',
+                        active && 'text-[var(--brand-text)]',
+                      )}
+                    />
                     <span
                       className={cn(
                         'max-w-full truncate text-[9.5px] leading-none max-[352px]:text-[8.5px]',
