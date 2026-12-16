@@ -44,8 +44,12 @@ const NAV = [
   { key: 'schedule', to: '/schedule', label: '定时任务', icon: CalendarClock },
 ];
 
-/** 底部 tab：只放六个主页面，设置垫底。「关于」改由顶栏 ⓘ 进入。 */
-const TABS = [...NAV, { key: 'settings', to: '/settings', label: '设置', icon: Settings2 }];
+/** 底部 tab：七个入口一个不少，「关于」排第一，设置垫底（顶栏 ⓘ 是同一入口）。 */
+const TABS = [
+  { key: 'about', to: '/about', label: '关于', icon: Info },
+  ...NAV,
+  { key: 'settings', to: '/settings', label: '设置', icon: Settings2 },
+];
 
 /** 手机顶栏中间的页面标题：与路由前缀一一对应。 */
 const PAGE_TITLES: Array<[string, string]> = [
@@ -735,8 +739,9 @@ export function Layout() {
             </div>
           </main>
 
-          {/* Mobile Tab Bar：六个主页面 + 设置，56px 实色底栏，靠顶部 2px 指示条
-              标当前页。「关于」已挪到顶栏 ⓘ，不再占 tab。 */}
+          {/* Mobile Tab Bar：七个 tab 一个不少、每格均分，靠缩小图标与字号解决拥挤：
+              390 宽每格 56px / 图标 16px / 字号 9.5px，≤352 宽 46px / 15px / 8.5px，
+              每格最小可点宽度 44px。不隐藏、也不折成「更多」。 */}
           <nav
             aria-label="主导航"
             className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom,0px)] lg:hidden"
@@ -761,10 +766,10 @@ export function Layout() {
                         active ? 'bg-[var(--brand)] opacity-100' : 'opacity-0',
                       )}
                     />
-                    <Icon className="size-5 shrink-0" />
+                    <Icon className="size-4 shrink-0 max-[352px]:size-[15px]" />
                     <span
                       className={cn(
-                        'max-w-full truncate text-[10px] leading-none',
+                        'max-w-full truncate text-[9.5px] leading-none max-[352px]:text-[8.5px]',
                         active && 'font-semibold',
                       )}
                     >

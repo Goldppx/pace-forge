@@ -109,26 +109,28 @@ describe('about navigation', () => {
     await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/about'));
   });
 
-  it('keeps 关于 first in the sidebar and moves it to the top bar instead of a tab', async () => {
+  it('puts 关于 first in the sidebar and first in the seven-slot tab bar', async () => {
     renderApp('/about');
     await screen.findByText('关于 pace-forge');
 
     // Sidebar (and the mobile drawer, which reuses it) carries the entry first.
     const sideLinks = screen.getAllByRole('link', { name: '关于' });
     expect(sideLinks.length).toBeGreaterThan(0);
-    // The first 关于 link is the sidebar entry; the top-bar one is reachable too.
+    // The first 关于 link is the sidebar entry; the top-bar ⓘ shortcut matches too.
     expect(sideLinks[0].getAttribute('href')).toBe('/about');
     expect(sideLinks.some((a) => a.getAttribute('aria-label') === '关于')).toBe(true);
 
-    // Six tabs again: the six main pages, 设置 trailing, no 关于 compressing the row.
+    // Seven tabs, 关于 leading, 设置 trailing; nothing collapsed into 「更多」.
     const tabbar = screen.getByRole('navigation', { name: '主导航' });
     const tabs = within(tabbar).getAllByRole('link');
-    expect(tabs).toHaveLength(6);
-    expect(tabs[0].getAttribute('href')).toBe('/dashboard');
-    expect(tabs[0].textContent).toContain('监控总览');
+    expect(tabs).toHaveLength(7);
+    expect(tabs[0].getAttribute('href')).toBe('/about');
+    expect(tabs[0].textContent).toContain('关于');
     expect(tabs[tabs.length - 1].getAttribute('href')).toBe('/settings');
+    expect(within(tabbar).queryByRole('link', { name: /更多/ })).toBeNull();
+
+    // The six main pages are all still reachable from the tab bar.
     const hrefs = tabs.map((t) => t.getAttribute('href'));
-    expect(hrefs).not.toContain('/about');
     for (const path of ['/dashboard', '/run', '/accounts', '/audit', '/schedule', '/settings']) {
       expect(hrefs).toContain(path);
     }
