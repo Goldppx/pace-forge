@@ -505,6 +505,53 @@ fn restore_snapshot(snapshot: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Boundary check for imported blocker polygons: finite values inside the
+/// legal lat/lng ranges, so a bad package cannot seed out-of-range geometry.
+fn validate_blockers(polys: &[Vec<(f64, f64)>]) -> Result<(), Error> {
+    for poly in polys {
+        for &(lat, lng) in poly {
+            if !lat.is_finite()
+                || !lng.is_finite()
+                || !(-90.0..=90.0).contains(&lat)
+                || !(-180.0..=180.0).contains(&lng)
+            {
+                return Err(ErrorKind::client("迁移包内禁区坐标越界".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Boundary checks for imported accounts: ids and phone numbers must be
+/// present and sane, credential fields must not be absurdly long. A bad
+/// package must not seed the local book with unusable or hostile rows.
+fn validate_accounts(accounts: &[BackupAccount]) -> Result<(), Error> {
+    for a in accounts {
+        if a.id.trim().is_empty() || a.id.len() > 128 {
+            return Err(ErrorKind::client("迁移包内账号 id 为空或超长".into()));
+        }
+        if a.username.trim().is_empty() || a.username.len() > 32 {
+            return Err(ErrorKind::client(format!(
+                "迁移包内账号 {} 的手机号为空或超长",
+                a.id
+            )));
+        }
+        if a.uid.len() > 64 || a.token.len() > 512 || a.unid.len() > 512 {
+            return Err(ErrorKind::client(format!(
+                "迁移包内账号 {} 的登录态字段超长",
+                a.id
+            )));
+        }
+        if a.name.len() > 128 || a.school.len() > 128 {
+            return Err(ErrorKind::client(format!(
+                "迁移包内账号 {} 的名称/学校超长",
+                a.id
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// [`apply`] 的实际落盘步骤：任一步失败由调用方按快照回滚。
 fn apply_steps(
     base: &Path,
@@ -513,6 +560,8 @@ fn apply_steps(
     overwrite: bool,
 ) -> Result<ImportReport, Error> {
     let mut report = ImportReport::default();
+    validate_blockers(&payload.blockers)?;
+    validate_accounts(&payload.accounts)?;
 
     for (scope, id) in &payload.device_ids {
         client::write_device_id_in(base, scope, id)?;
@@ -568,16 +617,21 @@ fn apply_steps(
     }
     if !payload.presets.is_empty() {
         // 按 ID 合并：同 ID 覆盖，新 ID 追加；`--overwrite` 时整份替换。
+        // Imported presets go through the same validation as web/CLI saves:
+        // name, distance, pace, mode, drawn-point count and coordinate bounds
+        // are rejected before anything lands on disk.
         let mut list = if overwrite {
             Vec::new()
         } else {
             crate::presets::load_in(dir)
         };
         for p in &payload.presets {
+            let mut p = p.clone();
+            crate::presets::validate(&mut p)?;
             if let Some(slot) = list.iter_mut().find(|x| x.id == p.id) {
-                *slot = p.clone();
+                *slot = p;
             } else if list.len() < crate::presets::MAX_PRESETS {
-                list.push(p.clone());
+                list.push(p);
             }
         }
         crate::presets::save_in(dir, &list)?;
@@ -844,6 +898,84 @@ mod tests {
             crate::track::roadnet::load_local_blockers_in(home),
             Vec::<Vec<(f64, f64)>>::new()
         );
+    }
+
+    /// An imported preset beyond the save-time bounds must be rejected: the
+    /// old code wrote it straight into presets.json, to be noticed only on the
+    /// next edit.
+    #[test]
+    fn import_rejects_preset_out_of_range() {
+        let dir = TestDir::new("backup-preset-guard");
+        let home = dir.home();
+        let data = crate::api::session::data_dir_in(home);
+
+        let mut payload = payload();
+        payload.device_ids.clear();
+        payload.device_models.clear();
+        payload.accounts.clear();
+        payload.blockers.clear();
+        payload.presets = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "p-bad", "name": "东区操场 2km", "mode": "stadium", "lane": 3,
+                "distance": 100.0, "paceMin": 5.5, "paceMax": 6.6,
+            }))
+            .expect("样例预设"),
+        ];
+
+        let err = apply(home, &data, &payload, false).unwrap_err();
+        assert!(err.message().contains("里程"), "{}", err.message());
+        // Validation failure rolls back: the local preset file stays untouched.
+        assert_eq!(crate::presets::load_in(&data), Vec::new());
+    }
+
+    /// Out-of-range blocker coordinates (lat 91, non-finite) must not land;
+    /// the bad package is rejected before any local write.
+    #[test]
+    fn import_rejects_blocker_out_of_range() {
+        let dir = TestDir::new("backup-blocker-guard");
+        let home = dir.home();
+        let data = crate::api::session::data_dir_in(home);
+
+        let mut payload = payload();
+        payload.device_ids.clear();
+        payload.device_models.clear();
+        payload.accounts.clear();
+        payload.presets.clear();
+        payload.blockers = vec![vec![(91.0, 103.9), (91.0, 103.91), (91.01, 103.9)]];
+
+        assert!(apply(home, &data, &payload, false).is_err());
+        assert!(
+            crate::track::roadnet::load_local_blockers_in(home).is_empty(),
+            "越界禁区不能写进本地"
+        );
+    }
+
+    /// Imported accounts must pass field boundaries before anything lands:
+    /// the old code upserted whatever the package carried, so an empty id or
+    /// an absurdly long token would poison the local book.
+    #[test]
+    fn import_rejects_account_with_bad_fields() {
+        let dir = TestDir::new("backup-account-guard");
+        let home = dir.home();
+        let data = crate::api::session::data_dir_in(home);
+
+        let mut empty_id = payload();
+        empty_id.device_ids.clear();
+        empty_id.device_models.clear();
+        empty_id.presets.clear();
+        empty_id.blockers.clear();
+        empty_id.accounts[0].id = String::new();
+        assert!(apply(home, &data, &empty_id, false).is_err());
+        assert!(accounts::load_in_dir(&data).accounts.is_empty());
+
+        let mut long_token = payload();
+        long_token.device_ids.clear();
+        long_token.device_models.clear();
+        long_token.presets.clear();
+        long_token.blockers.clear();
+        long_token.accounts[0].token = "t".repeat(600);
+        assert!(apply(home, &data, &long_token, false).is_err());
+        assert!(accounts::load_in_dir(&data).accounts.is_empty());
     }
 
     /// 中途失败要回滚：已写进去的设备号文件必须被删掉。

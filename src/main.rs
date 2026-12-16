@@ -303,7 +303,7 @@ fn main() {
         "audit" => do_audit(false, args.get(1).map(std::string::String::as_str)),
         "suggest" => do_audit(true, args.get(1).map(std::string::String::as_str)),
         "review" => {
-            let n: u32 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(10);
+            let n = parse_int(&args[1..], 0, 10, "条数") as u32;
             do_review(n);
         }
         "tracks" => match pace_forge::api::audit::parse_tracks_args(&args[1..]) {
@@ -361,7 +361,9 @@ fn main() {
             println!("  pace-forge schedule show       打印定时计划与今日状态");
             println!("  pace-forge preset list|show|save|rm|reverse  常用路线预设");
             println!("  pace-forge run --preset <名字> [-y]  按预设跑（参数整份取自预设）");
-            println!("  pace-forge backup export <文件>  导出口令加密的迁移包（换机搬家）");
+            println!(
+                "  pace-forge backup export <文件> [--force]  导出口令加密的迁移包（换机搬家）"
+            );
             println!("  pace-forge backup import <文件> [--overwrite]  导入迁移包");
             println!("  pace-forge schedule import [--file 路径] [--replace]  从 crontab 生成计划");
             println!("  pace-forge schedule spread [--gap 5] [--start 06:59]  预览一键分散的槽位");
@@ -1633,18 +1635,31 @@ fn do_backup(rest: &[String]) {
     match sub {
         "export" => {
             let Some(path) = rest.get(1) else {
-                eprintln!("用法: pace-forge backup export <文件>");
+                eprintln!("用法: pace-forge backup export <文件> [--force]");
                 std::process::exit(2);
             };
+            // Same overwrite contract as `export-records`: an existing file is
+            // never clobbered silently, and a failed write leaves no half file.
+            let force = rest.iter().any(|a| a == "--force");
+            if std::path::Path::new(path).exists() && !force {
+                eprintln!("{path} 已存在，加 --force 覆盖，或换一个文件名");
+                std::process::exit(2);
+            }
             let pass = read_passphrase();
             match backup::export(&pass) {
-                Ok(text) => match std::fs::write(path, text) {
-                    Ok(()) => println!("已导出迁移包: {path}"),
-                    Err(e) => {
-                        eprintln!("写文件失败 {path}: {e}");
-                        std::process::exit(1);
+                Ok(text) => {
+                    match write_record_export(std::path::Path::new(path), text.as_bytes(), force) {
+                        Ok(()) => println!("已导出迁移包: {path}"),
+                        Err(e) if !force && e.kind() == std::io::ErrorKind::AlreadyExists => {
+                            eprintln!("{path} 已存在，加 --force 覆盖，或换一个文件名");
+                            std::process::exit(2);
+                        }
+                        Err(e) => {
+                            eprintln!("写文件失败 {path}: {e}");
+                            std::process::exit(1);
+                        }
                     }
-                },
+                }
                 Err(e) => {
                     eprintln!("导出失败: {}", e.message());
                     std::process::exit(1);

@@ -47,3 +47,26 @@ fn usage_error_exits_with_two() {
     let (code, stderr) = run(&["no-such-subcommand"], &empty_data_dir("usage"));
     assert_eq!(code, 2, "{stderr}");
 }
+
+/// A bad `review` count must exit with an error instead of silently falling
+/// back to the default 10 (same silent-fallback class as issue #23).
+#[test]
+fn review_invalid_count_exits_with_two() {
+    let (code, stderr) = run(&["review", "abc"], &empty_data_dir("review"));
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("不是整数"), "{stderr}");
+}
+
+/// `backup export` must not clobber an existing file without `--force`
+/// (same contract as `export-records`, issue #23). The old code wrote
+/// straight over the target before even asking for a passphrase.
+#[test]
+fn backup_export_refuses_existing_file_without_force() {
+    let dir = empty_data_dir("backup-export");
+    let target = dir.join("migrate.pfbackup");
+    fs::write(&target, b"sentinel").unwrap();
+    let (code, stderr) = run(&["backup", "export", target.to_str().unwrap()], &dir);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("已存在"), "{stderr}");
+    assert_eq!(fs::read(&target).unwrap(), b"sentinel");
+}
