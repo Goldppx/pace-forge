@@ -462,7 +462,7 @@ export function Layout() {
   );
 
   return (
-    <div className="flex h-full min-h-0 bg-[var(--canvas)] text-[var(--ink)]">
+    <div className="flex h-full min-h-0 min-w-0 bg-[var(--canvas)] text-[var(--ink)]">
       {/* Desktop Sidebar */}
       <aside
         className={cn(
@@ -578,7 +578,7 @@ export function Layout() {
           <ConnectionBanner />
 
           {/* Content Scroll Area */}
-          <main className="thin-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+          <main className="thin-scrollbar min-h-0 flex-1 overflow-x-clip overflow-y-auto">
             <div className="above-tabbar mx-auto w-full max-w-6xl p-4 sm:p-6 lg:p-8">
               <ErrorBoundary resetKey={location.pathname}>
                 <Outlet />

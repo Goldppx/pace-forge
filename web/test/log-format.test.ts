@@ -16,6 +16,25 @@ describe('parseLogLine', () => {
     expect(line.text).toContain('逐点位移 d≈1m');
   });
 
+  it('splits chinese tags the backend really emits', () => {
+    const cases = [
+      ['[配速] 配速区间 2.0~12.0 分/km', '配速'],
+      ['[采样] 等时间采样 5.0s → 195 点', '采样'],
+      ['[里程] 今日已跑 0m', '里程'],
+      ['[发现] 服务端已标记违规', '发现'],
+    ] as const;
+    for (const [raw, tag] of cases) {
+      const line = parseLogLine(raw);
+      expect(line.tag).toBe(tag);
+      expect(line.text.startsWith('[')).toBe(false);
+      expect(line.text).toBe(raw.slice(tag.length + 2).trimStart());
+    }
+  });
+
+  it('labels chinese tags with themselves instead of 日志', () => {
+    expect(labelFor('配速')).toBe('配速');
+  });
+
   it('treats untagged lines as their own group', () => {
     const line = parseLogLine('  服务端流程返回失败');
     expect(line.tag).toBe('');

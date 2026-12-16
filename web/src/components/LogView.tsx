@@ -66,7 +66,7 @@ export function LogView({
   const reveal = (i: number) => {
     setOpen((prev) => ({ ...prev, [i]: true }));
     requestAnimationFrame(() => {
-      sectionRefs.current[i]?.scrollIntoView({ block: 'nearest' });
+      sectionRefs.current[i]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
   };
 
@@ -111,7 +111,10 @@ export function LogView({
         </div>
       )}
 
-      <div ref={bodyRef} className={cn('w-full min-w-0 overflow-y-auto', maxHeightClass)}>
+      <div
+        ref={bodyRef}
+        className={cn('w-full min-w-0 overflow-x-hidden overflow-y-auto', maxHeightClass)}
+      >
         {sections.map((section, i) =>
           section.lines.length === 1 && section.tone !== 'danger' ? (
             <LogRow key={section.start} line={section.lines[0]} />
@@ -131,7 +134,7 @@ export function LogView({
               <summary className="flex cursor-pointer list-none items-center gap-1.5 py-0.5 [&::-webkit-details-marker]:hidden">
                 <ChevronRight className="size-3 shrink-0 text-[var(--muted)] transition-transform group-open:rotate-90" />
                 <span className={cn('size-1.5 shrink-0 rounded-full', TONE_DOT[section.tone])} />
-                <span className={cn('shrink-0 text-[10px]', TONE_TEXT[section.tone])}>
+                <span className={cn('max-w-[35%] truncate text-[10px]', TONE_TEXT[section.tone])}>
                   {section.label}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--muted)]">

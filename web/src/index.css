@@ -97,6 +97,7 @@
     height: 100%;
     margin: 0;
     padding: 0;
+    overflow-x: clip;
   }
 
   /* 移动端用动态视口高度：地址栏收放时不跳动 */
@@ -112,6 +113,8 @@
     color-scheme: light;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* Android WebView otherwise zooms 10/11px log type on its own */
+    -webkit-text-size-adjust: 100%;
   }
 
   html.dark {
@@ -173,6 +176,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Long tokens / URLs wrap inside the narrow log column instead of
+   stretching the row. `anywhere` breaks anywhere; `break-word` is the
+   legacy fallback. We deliberately skip `break-all`: it splits CJK and
+   code identifiers mid-word, which is unreadable at 10/11px. */
 .log-text {
   overflow-wrap: anywhere;
   word-break: break-word;

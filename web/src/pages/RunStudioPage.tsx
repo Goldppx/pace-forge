@@ -664,7 +664,7 @@ export function RunStudioPage() {
     const node = planResultRef.current;
     if (!node) return;
     const id = window.requestAnimationFrame(() => {
-      node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      node.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'nearest' });
     });
     return () => window.cancelAnimationFrame(id);
   }, [planResult]);
@@ -674,7 +674,7 @@ export function RunStudioPage() {
     const node = runResultRef.current;
     if (!node) return;
     const id = window.requestAnimationFrame(() => {
-      node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      node.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'nearest' });
     });
     return () => window.cancelAnimationFrame(id);
   }, [runResult]);
@@ -1177,7 +1177,7 @@ export function RunStudioPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>

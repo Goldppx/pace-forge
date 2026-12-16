@@ -88,7 +88,12 @@ export function labelFor(tag: string): string {
   return LABELS[tag] ?? tag;
 }
 
-const TAG_RE = /^\[([a-z][a-z0-9-]*)\]\s?(.*)$/;
+// Tags are not always ASCII: the backend also emits Chinese ones such as
+// [配速] / [采样] / [里程]. The old [a-z] pattern only matched the ASCII form,
+// so those lines were never split: the raw prefix stayed in the message and the
+// tag fell into the empty group, silently disabling folding and relabelling.
+// Accept any non-blank run inside the brackets instead.
+const TAG_RE = /^\[([^\]\s]{1,32})\]\s?(.*)$/;
 
 export function parseLogLine(raw: string): LogLine {
   const line = raw.replace(/\s+$/, '');
