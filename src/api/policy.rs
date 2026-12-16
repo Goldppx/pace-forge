@@ -416,8 +416,22 @@ pub fn fallback_policy() -> PolicyInfo {
 
 /// 校级考勤配置里的有效时段（本地时区的 `HH:MM:SS` 起止）。
 ///
-/// `GET /api/v70100/run/getHistoryConfig` 返回里 `randomValidTimes` 是数组
-/// （字段名就叫 random，不是笔误）。实测某校 `06:30:00 – 22:00:59`。
+/// `GET /api/v70100/run/getHistoryConfig` 的实测响应：
+///
+/// ```json
+/// {"error":10000,"data":[{
+///   "startTime":1797401195827,"endTime":1797401195827,"enabled":1,
+///   "campusConfigModel":{
+///     "maleDayUpper":4000.0,"femaleDayUpper":3000.0,
+///     "maleMinSingleDis":1000.0,"femaleMinSingleDis":800.0,
+///     "randomValidTimes":[{"startTime":"06:00:00","endTime":"23:00:59"}]
+///   }
+/// }]}
+/// ```
+///
+/// `data` 是数组，`campusConfigModel.randomValidTimes` 才是每日可跑时段；
+/// 外层那对 `startTime`/`endTime` 时间戳是配置自身的生效时间，不是时段。
+/// 时段端点也见过时间戳数字下发，统一转成本地 `HH:MM:SS`。
 /// 拿不到就返回 `None`，调用方按「不判断」处理——不能因为一个只读接口挂了
 /// 就让人跑不了步。
 #[must_use]
@@ -430,15 +444,96 @@ pub fn valid_time_window(client: &Client) -> Option<(String, String)> {
         )
         .ok()?;
     let v = expect_ok(&raw).ok()?;
-    let arr = v
-        .get("data")
-        .and_then(|d| d.get("randomValidTimes"))
-        .or_else(|| v.get("randomValidTimes"))
-        .and_then(|x| x.as_array())?;
-    let first = arr.first()?;
-    let start = first.get("startTime").and_then(|x| x.as_str())?.to_string();
-    let end = first.get("endTime").and_then(|x| x.as_str())?.to_string();
-    Some((start, end))
+    parse_valid_time_window(&v)
+}
+
+/// 从 `getHistoryConfig` 响应里提取第一段有效时段。
+///
+/// 兼容两种布局：`data` 是数组（当前实测）或对象（较早的文档记录），
+/// 时段数组可能挂在 `campusConfigModel.randomValidTimes` 或 `randomValidTimes`。
+#[must_use]
+pub fn parse_valid_time_window(v: &Value) -> Option<(String, String)> {
+    let mut lists: Vec<&Value> = Vec::new();
+    if let Some(data) = v.get("data") {
+        match data {
+            Value::Array(items) => {
+                for item in items {
+                    if let Some(list) = item
+                        .get("campusConfigModel")
+                        .and_then(|m| m.get("randomValidTimes"))
+                    {
+                        lists.push(list);
+                    }
+                    if let Some(list) = item.get("randomValidTimes") {
+                        lists.push(list);
+                    }
+                }
+            }
+            Value::Object(_) => {
+                if let Some(list) = data
+                    .get("campusConfigModel")
+                    .and_then(|m| m.get("randomValidTimes"))
+                {
+                    lists.push(list);
+                }
+                if let Some(list) = data.get("randomValidTimes") {
+                    lists.push(list);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(list) = v.get("randomValidTimes") {
+        lists.push(list);
+    }
+    for list in lists {
+        let Some(items) = list.as_array() else {
+            continue;
+        };
+        for item in items {
+            let start = item.get("startTime").and_then(parse_window_endpoint);
+            let end = item.get("endTime").and_then(parse_window_endpoint);
+            if let (Some(s), Some(e)) = (start, end) {
+                return Some((s, e));
+            }
+        }
+    }
+    None
+}
+
+/// 把时段端点统一成 `HH:MM:SS`：字符串补秒，时间戳按本地时区（+8）换算。
+fn parse_window_endpoint(v: &Value) -> Option<String> {
+    if let Some(raw) = v.as_str() {
+        let mut it = raw.trim().split(':');
+        let h: u32 = it.next()?.parse().ok()?;
+        let m: u32 = it.next()?.parse().ok()?;
+        let s: u32 = match it.next() {
+            Some(x) => x.parse().ok()?,
+            None => 0,
+        };
+        if it.next().is_some() || h > 23 || m > 59 || s > 59 {
+            return None;
+        }
+        return Some(format!("{h:02}:{m:02}:{s:02}"));
+    }
+    let raw_ms = v.as_i64()?;
+    if raw_ms <= 0 {
+        return None;
+    }
+    // 秒级戳（1.7e9 量级）与毫秒级戳（1.7e12 量级）差三个数量级，1e11 足够分开。
+    let ms = if raw_ms < 100_000_000_000 {
+        raw_ms.saturating_mul(1000)
+    } else {
+        raw_ms
+    };
+    let tz_min = crate::api::start_time::default_tz_offset_min();
+    let secs = (ms + tz_min * 60_000).div_euclid(1000).rem_euclid(86_400);
+    Some(format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    ))
 }
 
 /// 当前本地时间是否落在 `HH:MM:SS` 区间内（闭区间，跨零点不支持）。
@@ -497,6 +592,87 @@ mod tests {
         assert!(!in_window("06:29:59", s, e), "早于窗口不算");
         assert!(!in_window("22:01:00", s, e), "晚于窗口不算");
         assert!(!in_window("03:00:00", s, e));
+    }
+
+    #[test]
+    fn parses_window_from_real_history_config_payload() {
+        // 实测响应：data 是数组，随机时段挂在 campusConfigModel 里，字符串端点。
+        let v = json!({
+            "error": 10000,
+            "data": [{
+                "startTime": 1_797_401_195_827i64,
+                "endTime": 1_797_401_195_827i64,
+                "enabled": 1,
+                "campusConfigModel": {
+                    "mode": "METER",
+                    "maleDayUpper": 4000.0,
+                    "femaleDayUpper": 3000.0,
+                    "maleMinSingleDis": 1000.0,
+                    "femaleMinSingleDis": 800.0,
+                    "randomValidTimes": [{"startTime": "06:00:00", "endTime": "23:00:59"}]
+                }
+            }]
+        });
+        assert_eq!(
+            parse_valid_time_window(&v),
+            Some(("06:00:00".into(), "23:00:59".into()))
+        );
+    }
+
+    #[test]
+    fn parses_window_from_object_data_layout() {
+        // 较早的记录里 data 是对象、时段直接挂在 data 下。
+        let v = json!({
+            "data": { "randomValidTimes": [{"startTime": "06:30:00", "endTime": "22:00:59"}] }
+        });
+        assert_eq!(
+            parse_valid_time_window(&v),
+            Some(("06:30:00".into(), "22:00:59".into()))
+        );
+    }
+
+    #[test]
+    fn window_endpoints_accept_timestamps_and_short_strings() {
+        // 时间戳端点按东八区换算：2026-12-16 06:30:00 / 22:00:59。
+        let v = json!({
+            "data": [{
+                "campusConfigModel": {
+                    "randomValidTimes": [{"startTime": 1_797_373_800_000i64, "endTime": 1_797_429_659_000i64}]
+                }
+            }]
+        });
+        assert_eq!(
+            parse_valid_time_window(&v),
+            Some(("06:30:00".into(), "22:00:59".into()))
+        );
+        // 秒级戳同样认；"HH:MM" 补成 "HH:MM:00"。
+        let v2 = json!({
+            "data": [{"randomValidTimes": [{"startTime": "06:30", "endTime": "22:00"}]}]
+        });
+        assert_eq!(
+            parse_valid_time_window(&v2),
+            Some(("06:30:00".into(), "22:00:00".into()))
+        );
+    }
+
+    #[test]
+    fn missing_or_malformed_window_is_none() {
+        assert_eq!(parse_valid_time_window(&json!({"data": []})), None);
+        assert_eq!(parse_valid_time_window(&json!({"data": [{}]})), None);
+        // 外层那对生效时间戳不是时段，缺 randomValidTimes 时不拿去当答案。
+        assert_eq!(
+            parse_valid_time_window(&json!({
+                "data": [{"startTime": 1_797_401_195_827i64, "endTime": 1_797_401_195_827i64}]
+            })),
+            None
+        );
+        // 非法时分秒不认。
+        assert_eq!(
+            parse_valid_time_window(&json!({
+                "data": [{"randomValidTimes": [{"startTime": "25:00:00", "endTime": "22:00:00"}]}]
+            })),
+            None
+        );
     }
 
     // ---- merged from former `mod tests` ----
