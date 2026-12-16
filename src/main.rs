@@ -1927,12 +1927,12 @@ fn do_schedule(rest: &[String]) {
 }
 
 /// 解析 `HH:MM-HH:MM` 窗口。
+///
+/// 终点早于起点表示跨零点（`22:00-02:00`），按 [`Window`] 的绝对分钟轴记成
+/// `1320..1560`；终点与起点相同没有意义，判为参数错误。
 fn parse_window(raw: &str) -> Option<pace_forge::web::schedule::Window> {
     let (a, b) = raw.split_once('-')?;
-    Some(pace_forge::web::schedule::Window {
-        start_min: pace_forge::web::schedule::parse_hms_minutes(a)?,
-        end_min: pace_forge::web::schedule::parse_hms_minutes(b)?,
-    })
+    pace_forge::web::schedule::window_of(a, b)
 }
 
 /// 取 `--name <值>` 参数，并区分「flag 没出现」(`Ok(None)`) 与「出现了却没值」

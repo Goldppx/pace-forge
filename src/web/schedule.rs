@@ -104,12 +104,48 @@ const FALLBACK_WINDOW: Window = Window {
 };
 
 /// 学校下发的有效时段（本地时间，分钟从 00:00 起算）。
+///
+/// `start_min`/`end_min` are offsets on **one monotone axis** anchored at the
+/// local midnight of the scheduling day, not clock readings. A window that
+/// crosses midnight (e.g. 22:00–02:00) stores `end_min = 1440 + 120 = 1560`,
+/// so `end_min` may legitimately exceed 1440 and every comparison (`lo <= x`,
+/// `x <= hi`, cursors, capacity) stays a plain integer compare — nothing wraps
+/// modulo 24h. Rendering is the only place that folds back to a clock reading.
+///
+/// Day attribution follows the run's own start instant: a slot placed past
+/// midnight belongs to the next local day, which is what `window_bounds_ms`
+/// expresses when a caller needs absolute time. Never write "24:30" — that is
+/// exactly the wrapping notation this representation exists to avoid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
-    /// 窗口起点（分钟）。
+    /// 窗口起点（分钟，相对排程当日 00:00，`0..1440`）。
     pub start_min: i64,
-    /// 窗口终点（分钟）。
+    /// 窗口终点（分钟，相对排程当日 00:00）；跨零点时 `>= 1440`。
     pub end_min: i64,
+}
+
+impl Window {
+    /// 窗口长度（分钟）。跨午夜的窗口同样是一个正数。
+    #[must_use]
+    pub fn span_minutes(&self) -> i64 {
+        self.end_min - self.start_min
+    }
+}
+
+/// Absolute `[start, end)` of a window in ms, anchored at `day_ms` (the local
+/// midnight of the scheduling day, i.e. `local_day_ms(now) * 86_400_000`).
+///
+/// This is the hand-off point between the minute axis above and real
+/// timestamps: a window crossing midnight simply ends on the next local day,
+/// so callers compare instants instead of clock digits and never need a
+/// separate "is this before or after midnight" branch.
+#[must_use]
+pub fn window_bounds_ms(window: Window, day_ms: i64) -> (i64, i64) {
+    let midnight = day_ms * 86_400_000 - tz_min() * 60_000;
+    (
+        midnight + window.start_min * 60_000,
+        midnight + window.end_min * 60_000,
+    )
 }
 
 /// 一个账号的定时计划。
@@ -622,6 +658,12 @@ pub fn max_duration_min(plan: &Plan) -> f64 {
 /// 下界按 [`max_duration_min`] 算：执行时才在时长区间里采样，只有用最长的
 /// 那个才能保证任何一次采样都不会把起跑推回窗口外。下界与上界各留 5 分钟，
 /// 与文档 4.3 一致。
+///
+/// Both bounds live on [`Window`]'s absolute minute axis, so for a window that
+/// crosses midnight the upper bound simply lands past `1440` (22:00–02:00 with a
+/// 30 分钟时长 gives `lo = 1355`, `hi = 1555`). The subtraction still guarantees
+/// `lo <= hi` whenever the window can host the run at all, and no caller has to
+/// special-case midnight.
 #[must_use]
 pub fn plan_bounds(plan: &Plan, window: Window) -> (i64, i64) {
     let lo = window.start_min + max_duration_min(plan).ceil() as i64 + 5;
@@ -1061,6 +1103,30 @@ fn tick(state: &Shared) {
     }
 }
 
+/// 把学校下发的 `HH:MM`–`HH:MM` 换成 [`Window`]。
+///
+/// A window whose end clock is not after its start wraps into the next local
+/// day (`22:00`–`02:00` becomes `1320..1560`). Anything unparsable, or a
+/// zero-length window, yields `None` and the caller falls back to the common
+/// window — guessing a span from garbage would put plans at times the school
+/// rejects with `11016`.
+#[must_use]
+pub fn window_of(start: &str, end: &str) -> Option<Window> {
+    let start_min = parse_hms_minutes(start)?;
+    let end_min = parse_hms_minutes(end)?;
+    if end_min == start_min {
+        return None;
+    }
+    Some(Window {
+        start_min,
+        end_min: if end_min < start_min {
+            end_min + 24 * 60
+        } else {
+            end_min
+        },
+    })
+}
+
 fn refresh_windows(state: &Shared, config: &ScheduleConfig, today: &str) {
     let targets: Vec<(String, crate::api::client::Client)> = {
         let st = crate::web::state::lock_state(state);
@@ -1072,11 +1138,19 @@ fn refresh_windows(state: &Shared, config: &ScheduleConfig, today: &str) {
             .collect()
     };
     let mut fresh = HashMap::new();
+    let day_ms = local_day_ms(now_ms());
     for (uid, client) in targets {
         let w = policy::valid_time_window(&client).and_then(|(s, e)| {
-            let start_min = parse_hms_minutes(&s)?;
-            let end_min = parse_hms_minutes(&e)?;
-            (end_min > start_min).then_some(Window { start_min, end_min })
+            window_of(&s, &e).inspect(|w| {
+                if w.end_min > 24 * 60 {
+                    // 跨零点：打印绝对收口时刻，免得有人把 02:00 读成同一天凌晨。
+                    let (_, end_abs) = window_bounds_ms(*w, day_ms);
+                    eprintln!(
+                        "[schedule] {uid} 时段 {s}–{e} 跨零点，收口于 {}",
+                        start_time::format_ms(end_abs, tz_min())
+                    );
+                }
+            })
         });
         if w.is_none() {
             eprintln!("[schedule] {uid} 拿不到学校时段，按窗口未知处理");
@@ -2334,6 +2408,66 @@ mod tests {
     }
 
     /// 时钟换算：本地日界与分钟。
+    #[test]
+    fn cross_midnight_window_uses_one_absolute_axis() {
+        // 22:00–02:00 以往被当成非法窗口退回 06:30–22:00，整队的槽位就排到了
+        // 学校不认的时段。现在记成 1320..1560，全部比较都在同一根轴上。
+        let w = window_of("22:00", "02:00").expect("跨零点窗口应当有效");
+        assert_eq!(w.start_min, 22 * 60);
+        assert_eq!(w.end_min, 24 * 60 + 2 * 60);
+        assert_eq!(w.span_minutes(), 4 * 60);
+        // 零长度与坏值仍然判非法。
+        assert_eq!(window_of("22:00", "22:00"), None);
+        assert_eq!(window_of("22:00", "xx:00"), None);
+
+        // 区间：时长 30 分钟 + 5 分钟余量 → 22:35 起，01:55 收口。
+        let plan = Plan {
+            duration_lo: 30.0,
+            duration_hi: 30.0,
+            distance_lo: 3.0,
+            distance_hi: 3.0,
+            min_min: 20.0,
+            pace_min: 5.0,
+            pace_max: 6.0,
+            ..Default::default()
+        };
+        let (lo, hi) = plan_bounds(&plan, w);
+        assert_eq!(lo, 22 * 60 + 35);
+        assert_eq!(hi, 24 * 60 + 115);
+        assert!(lo <= hi);
+
+        // 排出来的槽位跨过零点后仍然是单调递增的，不需要任何环绕判断。
+        let items = vec![
+            SpreadItem {
+                uid: "a".into(),
+                lo,
+                hi,
+            },
+            SpreadItem {
+                uid: "b".into(),
+                lo,
+                hi,
+            },
+        ];
+        let out = spread(5, &items);
+        assert_eq!(out.placed.len(), 2);
+        assert_eq!(out.placed[0].slot, lo);
+        assert_eq!(out.placed[1].slot, lo + 5);
+
+        // 绝对时刻：起点在当日 22:35，终点落到次日 02:00。
+        let day_ms = start_time::days_from_civil(2026, 12, 14);
+        let (start_abs, end_abs) = window_bounds_ms(w, day_ms);
+        assert_eq!(end_abs - start_abs, 4 * 3_600_000);
+        assert!(start_time::format_ms(start_abs, tz_min()).starts_with("2026-12-14 22:00"));
+        // 收口归到次日：日期是 12-15，不是把钟点写成 26:00。
+        assert!(start_time::format_ms(end_abs, tz_min()).starts_with("2026-12-15 02:00"));
+
+        // 显示层只取钟面，绝不出现 24:30 这类写法。
+        assert_eq!(fmt_min(w.end_min), "02:00");
+        assert_eq!(fmt_min(lo), "22:35");
+        assert!(!fmt_min(24 * 60 + 30).contains("24:"));
+    }
+
     #[test]
     fn local_time_helpers_use_utc8() {
         let n = start_time::days_from_civil(2026, 12, 14) * 86_400_000 + 7 * 3_600_000
