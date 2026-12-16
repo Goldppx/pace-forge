@@ -445,7 +445,13 @@ fn load_config_from(path: &Path) -> Result<ScheduleConfig, Error> {
 }
 
 fn save_config_to(path: &Path, config: &ScheduleConfig) -> Result<(), Error> {
-    let text = serde_json::to_string_pretty(config)?;
+    // Validate at the single write choke point: the CLI `schedule import`
+    // path used to save unvalidated plans straight to disk. The web routes
+    // already validate, so for them this is an idempotent re-check that also
+    // normalizes slot spelling before it lands in the file.
+    let mut checked = config.clone();
+    validate_config(&mut checked).map_err(ErrorKind::client)?;
+    let text = serde_json::to_string_pretty(&checked)?;
     write_private(path, text.as_bytes())
 }
 
@@ -2516,6 +2522,27 @@ mod tests {
 
         std::fs::write(&path, b"{ broken").unwrap();
         assert!(load_config_from(&path).is_err());
+    }
+
+    /// Saving is the single choke point for validation: the CLI import path
+    /// used to write unvalidated plans straight to disk. An invalid plan must
+    /// be rejected before the file is created or touched.
+    #[test]
+    fn save_rejects_invalid_plan_before_touching_disk() {
+        let t = TestDir::new("schedule-save-guard");
+        let path = t.data().join("schedule.json");
+        let cfg = ScheduleConfig {
+            plans: vec![Plan {
+                uid: "u1".into(),
+                slot: "07:00".into(),
+                distance_lo: 9.0,
+                distance_hi: 4.4,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(save_config_to(&path, &cfg).is_err());
+        assert!(!path.exists(), "invalid plan must not reach the disk");
     }
 
     /// 状态文件只留 14 天，`running` 在重启后转 `unknown` 且不重试。
