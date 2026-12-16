@@ -69,7 +69,10 @@ export default function App() {
           </AuthGate>
         }
       >
-        <Route path="/" element={<DashboardPage />} />
+        {/* 打开就落「关于」：根路径和拼错的深链都停在 /about，第一条内容就是
+            免费开源的说明，不用再翻菜单。监控总览挪到 /dashboard。 */}
+        <Route path="/" element={<Navigate to="/about" replace />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/run" element={<RunStudioPage />} />
         <Route path="/accounts" element={<AccountsPage />} />
         <Route path="/audit" element={<AuditPage />} />
@@ -79,7 +82,7 @@ export default function App() {
         {/* 旧书签防失效：关于页已从设置子路由独立成 /about。 */}
         <Route path="/settings/about" element={<Navigate to="/about" replace />} />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/about" replace />} />
     </Routes>
   );
 }

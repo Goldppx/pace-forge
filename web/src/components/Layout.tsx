@@ -36,11 +36,18 @@ import { useTheme } from '@/lib/theme';
 import { formatCooldown, useLiveCooldown } from '@/lib/useCooldown';
 
 const NAV = [
-  { key: 'dashboard', to: '/', label: '监控总览', icon: House },
+  { key: 'dashboard', to: '/dashboard', label: '监控总览', icon: House },
   { key: 'run', to: '/run', label: '刷跑中心', icon: RouteIcon },
   { key: 'accounts', to: '/accounts', label: '账号管理', icon: Users },
   { key: 'audit', to: '/audit', label: '记录与审计', icon: ScrollText },
   { key: 'schedule', to: '/schedule', label: '定时任务', icon: CalendarClock },
+];
+
+/** 底部 tab：与侧栏同一批入口，但「关于」提到第一位，设置垫底。 */
+const TABS = [
+  { key: 'about', to: '/about', label: '关于', icon: Info },
+  ...NAV,
+  { key: 'settings', to: '/settings', label: '设置', icon: Settings2 },
 ];
 
 function accountHealthRank(a: AccountItem): number {
@@ -257,6 +264,23 @@ export function Layout() {
             Navigation
           </div>
         )}
+        {/* 「关于」排第一：它现在也是默认落点（`/` 重定向到 `/about`），
+            抽屉里跟着一起前置，展开态显示文字、compact 态图标 + title。 */}
+        <Link
+          to="/about"
+          title={isCompact ? '关于' : undefined}
+          className={cn(
+            'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-colors',
+            isCompact && 'justify-center px-0',
+            isActive('/about')
+              ? 'border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+              : 'border border-transparent text-[var(--muted)] hover:bg-[var(--subtle)] hover:text-[var(--ink)]',
+          )}
+        >
+          <Info className="size-4 shrink-0" />
+          {!isCompact && <span>关于</span>}
+        </Link>
+
         <nav className="space-y-1">
           {NAV.map((item) => {
             const Icon = item.icon;
@@ -379,23 +403,6 @@ export function Layout() {
         >
           <Settings2 className="size-4 shrink-0" />
           {!isCompact && <span>系统设置</span>}
-        </Link>
-
-        {/* 关于是独立页（/about），与设置平级。移动端底部 tab 保持 6 个不塞第 7 个，
-            抽屉复用 sidebarContent，所以这里加一条即可在汉堡菜单里点到。 */}
-        <Link
-          to="/about"
-          title={isCompact ? '关于' : undefined}
-          className={cn(
-            'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-colors',
-            isCompact && 'justify-center px-0',
-            isActive('/about')
-              ? 'border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-xs'
-              : 'border border-transparent text-[var(--muted)] hover:bg-[var(--subtle)] hover:text-[var(--ink)]',
-          )}
-        >
-          <Info className="size-4 shrink-0" />
-          {!isCompact && <span>关于</span>}
         </Link>
       </div>
 
@@ -610,35 +617,47 @@ export function Layout() {
             aria-label="主导航"
             className="pb-safe shrink-0 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md lg:hidden"
           >
+            {/* 七个 tab（关于排第一）：390 宽每格 56px，320 宽只剩 46px，所以图标
+                18→16px（≤352 宽 15px）、标签 10→9.5px（≤352 宽 8.5px，最长那条
+                「记录与审计」仍留 3px 余量），并给每格 44px 最小可点宽度。不隐藏、
+                也不折成「更多」。 */}
             <div className="flex h-[52px] items-stretch">
-              {[...NAV, { key: 'settings', to: '/settings', label: '设置', icon: Settings2 }].map(
-                (item) => {
-                  const Icon = item.icon;
-                  const active = isActive(item.to);
-                  return (
-                    <Link
-                      key={item.key}
-                      to={item.to}
-                      aria-current={active ? 'page' : undefined}
+              {TABS.map((item) => {
+                const Icon = item.icon;
+                const active = isActive(item.to);
+                return (
+                  <Link
+                    key={item.key}
+                    to={item.to}
+                    aria-current={active ? 'page' : undefined}
+                    className={cn(
+                      'relative flex min-w-[44px] flex-1 basis-0 flex-col items-center justify-center gap-0.5 transition-colors active:bg-[var(--subtle)]',
+                      active ? 'text-[var(--ink)]' : 'text-[var(--muted)]',
+                    )}
+                  >
+                    <span
                       className={cn(
-                        'relative flex flex-1 flex-col items-center justify-center gap-1 transition-colors active:bg-[var(--subtle)]',
-                        active ? 'text-[var(--ink)]' : 'text-[var(--muted)]',
+                        'absolute top-0 h-[2px] w-5 rounded-full transition-opacity',
+                        active ? 'bg-[var(--brand)] opacity-100' : 'opacity-0',
+                      )}
+                    />
+                    <Icon
+                      className={cn(
+                        'size-4 shrink-0 max-[352px]:size-[15px]',
+                        active && 'text-[var(--brand-text)]',
+                      )}
+                    />
+                    <span
+                      className={cn(
+                        'max-w-full truncate text-[9.5px] leading-none max-[352px]:text-[8.5px]',
+                        active && 'font-semibold',
                       )}
                     >
-                      <span
-                        className={cn(
-                          'absolute top-0 h-[2px] w-6 rounded-full transition-opacity',
-                          active ? 'bg-[var(--brand)] opacity-100' : 'opacity-0',
-                        )}
-                      />
-                      <Icon className={cn('size-[18px]', active && 'text-[var(--brand-text)]')} />
-                      <span className={cn('text-[10px] leading-none', active && 'font-semibold')}>
-                        {item.label}
-                      </span>
-                    </Link>
-                  );
-                },
-              )}
+                      {item.label}
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
           </nav>
         </div>

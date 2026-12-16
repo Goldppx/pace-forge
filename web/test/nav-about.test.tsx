@@ -99,19 +99,39 @@ describe('about navigation', () => {
     expect(await screen.findByText('关于 pace-forge')).toBeTruthy();
   });
 
-  it('gives 关于 its own sidebar entry without a seventh bottom tab', async () => {
+  it('lands on 关于 for the root path and for unknown paths', async () => {
+    renderApp('/');
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/about'));
+    expect(await screen.findByText('关于 pace-forge')).toBeTruthy();
+    cleanup();
+
+    renderApp('/this-path-does-not-exist');
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/about'));
+  });
+
+  it('puts 关于 first in the sidebar and first in the seven-slot tab bar', async () => {
     renderApp('/about');
     await screen.findByText('关于 pace-forge');
 
-    // Sidebar (and the mobile drawer, which reuses it) carries the entry.
+    // Sidebar (and the mobile drawer, which reuses it) carries the entry first.
     const sideLinks = screen.getAllByRole('link', { name: '关于' });
     expect(sideLinks.length).toBeGreaterThan(0);
     expect(sideLinks[0].getAttribute('href')).toBe('/about');
 
-    // The mobile tab bar keeps exactly six entries.
+    // Seven tabs now, 关于 leading, 设置 trailing; nothing collapsed into 「更多」.
     const tabbar = screen.getByRole('navigation', { name: '主导航' });
-    expect(within(tabbar).getAllByRole('link')).toHaveLength(6);
-    expect(within(tabbar).queryByRole('link', { name: '关于' })).toBeNull();
+    const tabs = within(tabbar).getAllByRole('link');
+    expect(tabs).toHaveLength(7);
+    expect(tabs[0].getAttribute('href')).toBe('/about');
+    expect(tabs[0].textContent).toContain('关于');
+    expect(tabs[tabs.length - 1].getAttribute('href')).toBe('/settings');
+    expect(within(tabbar).queryByRole('link', { name: /更多/ })).toBeNull();
+
+    // The six original pages are all still reachable from the tab bar.
+    const hrefs = tabs.map((t) => t.getAttribute('href'));
+    for (const path of ['/dashboard', '/run', '/accounts', '/audit', '/schedule', '/settings']) {
+      expect(hrefs).toContain(path);
+    }
   });
 
   it('puts a full-card 关于 entry at the bottom of the settings page', async () => {
