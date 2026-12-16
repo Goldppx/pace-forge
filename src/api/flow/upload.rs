@@ -798,6 +798,16 @@ pub fn run_full(
 pub const SILENCE_SEC: i64 = 600;
 
 /// 判断距离上次提交是否已过静默窗口。
+///
+/// Enforcement is deliberately partial: only the scheduler calls this **before**
+/// submitting (`web/schedule.rs`, on the plan path). The manual and batch paths
+/// (`web/routes/run.rs`, `web/routes/accounts.rs`) submit first and merely stamp
+/// `last_submit_ms` afterwards, relying on the server's 10603 plus the ledger's
+/// overlapping-window guard for a repeated click. That is a decision, not a
+/// missed branch: a local pre-check on a manual click would either swallow the
+/// user's explicit "run now" or need an override switch nobody asked for. If a
+/// future change moves this check into a shared entry point, update the docs in
+/// `docs/使用说明.md` (§定时任务) at the same time.
 #[must_use]
 pub fn silence_ok(last_submit_ms: i64, now_ms: i64) -> bool {
     now_ms - last_submit_ms >= SILENCE_SEC * 1000
