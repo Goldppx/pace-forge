@@ -341,6 +341,16 @@ pub fn run_full(
 
     // ❼.5 反检测体检：按 7.4.01 的本地规则先过一遍
     {
+        // 设备指纹摘要：这条记录是拿哪套「设备身份」发出去的。
+        //
+        // 只报字段状态（机型/屏幕/系统版本原样，`DeviceId` 首尾各 4 位，
+        // 五个硬件标识报 `empty` / `len=N`），token、uid 之类一个字符都不进日志
+        // ——白名单规则见 `api::device_log`。要拿完整头集合做前后对照，
+        // 用 `pace-forge device headers`，别在提交日志里铺开。
+        log(&client.device_log_line_tagged("提交"));
+    }
+
+    {
         // 必须是轨迹点（400 个），不是打卡点（5 个）
         let xy: Vec<(f64, f64)> = out.track.iter().map(|t| (t.lat, t.lon)).collect();
         let rep = crate::track::detect::inspect(

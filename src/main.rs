@@ -299,6 +299,20 @@ fn main() {
             stadium_probe(laps, lane);
         }
         "devices" => print!("{}", pace_forge::api::device_table::report()),
+        "headers" | "device" => {
+            // headers [--account <手机号或备注名>]：打印本次完整请求头（脱敏）。
+            // `device headers` 是同一件事的另一种写法，随手打对都行。
+            if cmd == "device" && args.get(1).is_none_or(|a| a != "headers") {
+                eprintln!("用法: pace-forge headers [--account <手机号或备注名>]");
+                std::process::exit(2);
+            }
+            let account = args
+                .iter()
+                .position(|a| a == "--account")
+                .and_then(|i| args.get(i + 1))
+                .map(std::string::String::as_str);
+            do_headers(account);
+        }
         "crosscheck" => do_crosscheck(args.get(1).map(std::string::String::as_str)),
         "audit" => do_audit(false, args.get(1).map(std::string::String::as_str)),
         "suggest" => do_audit(true, args.get(1).map(std::string::String::as_str)),
@@ -342,6 +356,9 @@ fn main() {
             println!("  pace-forge rand [km] [min] [--days N]       补跑：当天 7-20 点随机时刻");
             println!("  pace-forge stadium [圈] [道次] 操场轨迹参数");
             println!("  pace-forge devices             机型/SoC 表：内容、当前 cpuModel、怎么补表");
+            println!(
+                "  pace-forge headers [--account <账号>]  打印本次完整请求头（脱敏），前后对照用"
+            );
             println!(
                 "  pace-forge crosscheck <json>   跨记录自检：连续天数、起跑时刻、离散度、轨迹重合"
             );
@@ -2344,6 +2361,76 @@ fn do_rand(days: i64, dist_km: f64, dur_min: f64, yes: bool) {
 // ---------------------------------------------------------------------------
 
 /// 建一个带已存会话的客户端；未登录直接退出。
+/// `headers` / `device headers`：打印本次会发出去的完整请求头集合（脱敏）。
+///
+/// 用途只有一个——**前后对照**。同一台机器改完配置再跑一次，两次输出逐行比：
+/// 机型、屏幕、系统版本、`isRoot`、五个硬件标识的状态、`DeviceId` 首尾四位有
+/// 没有变。凭据类头（`token`/`uid`/`tokenSign`/`headerSign`）一律 `<redacted>`，
+/// 所以输出可以直接贴出去。
+///
+/// **不联网、不提交**：只组装头，不发请求。
+fn do_headers(account: Option<&str>) {
+    use pace_forge::api::accounts;
+    let book = accounts::load();
+    let picked = match account {
+        Some(key) => book
+            .accounts
+            .iter()
+            .find(|a| a.username == key || a.name == key || a.id == key)
+            .cloned(),
+        None => book
+            .ready()
+            .first()
+            .map(|a| (*a).clone())
+            .or_else(|| book.accounts.iter().find(|a| a.logged_in()).cloned()),
+    };
+    let Some(acc) = picked else {
+        if book.accounts.is_empty() {
+            eprintln!("没找到已保存的账号：先执行 `pace-forge web` 在网页里登录一次");
+        } else {
+            eprintln!("没找到符合条件的账号，用 --account <手机号或备注名> 指定");
+        }
+        std::process::exit(EXIT_AUTH);
+    };
+    if !acc.logged_in() {
+        eprintln!(
+            "账号 {} 没有登录态（缺 token/uid）：先在网页里登录一次，凭据类头才有得对照",
+            acc.label()
+        );
+        std::process::exit(EXIT_AUTH);
+    }
+    let client = pace_forge::api::client::Client::new(
+        pace_forge::api::client::DeviceProfile::for_account(&acc.username),
+    )
+    .with_credentials(pace_forge::api::client::Credentials {
+        uid: Some(acc.uid.clone()),
+        token: Some(acc.token.clone()),
+        unid: Some(acc.unid.clone()),
+    });
+    println!("{}", client.device_log_line());
+    println!(
+        "设备身份指纹 {} （`DeviceId` 的 sha256 前 8 位；两次运行一致 = 同一套设备身份）",
+        client.device_identity_fingerprint()
+    );
+    match client.dump_headers() {
+        Ok(pairs) => {
+            println!("请求头（共 {} 个，已脱敏，可直接贴出对照）：", pairs.len());
+            for (k, v) in pairs {
+                println!("  {k}: {v}");
+            }
+        }
+        Err(e) => {
+            eprintln!("组装请求头失败: {e}");
+            std::process::exit(exit_code_for(&e));
+        }
+    }
+    println!();
+    println!(
+        "说明：本命令不联网、不提交。五个硬件标识头(androidId/blMac/wifiMac/IMEI/CustomDeviceId)"
+    );
+    println!("      官方客户端本来就发空串（见 docs/使用说明.md「设备指纹与请求头对照」）。");
+}
+
 fn ai_client() -> pace_forge::api::client::Client {
     let sess = pace_forge::api::session::load_session();
     if !sess.is_valid() {

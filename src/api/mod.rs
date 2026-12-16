@@ -7,6 +7,7 @@ pub mod cheat;
 pub mod client;
 pub mod coord;
 pub mod crosscheck;
+pub mod device_log;
 pub mod device_table;
 pub mod egress;
 pub mod fence;

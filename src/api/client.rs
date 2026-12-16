@@ -610,6 +610,80 @@ impl Client {
         Ok((headers, env.session))
     }
 
+    /// 本条请求会带出去的设备头（脱敏前的真值），顺序即 [`build_headers`] 里的
+    /// 设备段。
+    ///
+    /// 单独抽出来是给日志用的：`[device]` 摘要必须描述**线上实际发的那一份**，
+    /// 包括 `hw_id()` 把硬件标识清成空串这层，否则日志会和报文对不上。
+    ///
+    /// [`build_headers`]: Client::build_headers
+    fn device_pairs(&self) -> Vec<(String, String)> {
+        vec![
+            ("appVersion".into(), self.device.app_version.clone()),
+            ("physicPixel".into(), self.device.physic_pixel.clone()),
+            ("logicPixel".into(), self.device.logic_pixel.clone()),
+            ("isRoot".into(), self.device.is_root.clone()),
+            ("osType".into(), self.device.os_type.clone()),
+            ("cpuModel".into(), self.device.cpu_model.clone()),
+            ("deviceName".into(), self.device.device_name.clone()),
+            ("DeviceId".into(), self.device.device_id.clone()),
+            ("osVersion".into(), self.device.os_version.clone()),
+            ("User-Agent".into(), self.device.user_agent.clone()),
+            ("androidId".into(), hw_id(&self.device.android_id)),
+            ("blMac".into(), hw_id(&self.device.bl_mac)),
+            ("wifiMac".into(), hw_id(&self.device.wifi_mac)),
+            ("IMEI".into(), hw_id(&self.device.imei)),
+            (
+                "appInstallTime".into(),
+                self.device.app_install_time.to_string(),
+            ),
+            (
+                "appUpdateTime".into(),
+                self.device.app_update_time.to_string(),
+            ),
+            (
+                "CustomDeviceId".into(),
+                hw_id(&self.device.custom_device_id),
+            ),
+        ]
+    }
+
+    /// `[device]` 日志行：设备指纹的脱敏摘要，见 [`crate::api::device_log`]。
+    ///
+    /// 不含任何凭据，所以可以按需打进提交/规划日志。
+    #[must_use]
+    pub fn device_log_line(&self) -> String {
+        crate::api::device_log::summary(&self.device_pairs())
+    }
+
+    /// 带阶段标的 `[device]` 行（`规划` / `提交`），其余同
+    /// [`device_log_line`](Client::device_log_line)。
+    #[must_use]
+    pub fn device_log_line_tagged(&self, tag: &str) -> String {
+        crate::api::device_log::summary_tagged(tag, &self.device_pairs())
+    }
+
+    /// 本次完整请求头集合，按同一套白名单脱敏。
+    ///
+    /// 走真实的 [`build_headers`](Client::build_headers)，所以 `headerSign`
+    /// 这类由会话密钥生成的信封也在里面（值打 `<redacted>`）。仅供
+    /// `pace-forge device headers` 打印，**不进提交流程**。
+    ///
+    /// # Errors
+    ///
+    /// 信封加密失败时返回 [`Error`]（系统时间异常等）。
+    pub fn dump_headers(&self) -> Result<Vec<(String, String)>, Error> {
+        let (headers, _session) = self.build_headers()?;
+        Ok(crate::api::device_log::sanitized_all(&headers))
+    }
+
+    /// 设备身份指纹：`DeviceId` 的 sha256 前 8 位，用来对比两次运行是不是
+    /// 同一套设备身份。原值不出现在日志里。
+    #[must_use]
+    pub fn device_identity_fingerprint(&self) -> String {
+        crate::api::device_log::identity_fingerprint(&self.device.device_id)
+    }
+
     /// 发请求并解密响应。
     ///
     /// 返回业务 JSON 字符串（已解密）。HTTP 非 2xx 也会尝试解密，
@@ -1058,6 +1132,64 @@ mod tests {
         let v: Value = serde_json::from_str(h).unwrap();
         assert_eq!(v["p"], "101");
         assert_eq!(session.response_key.len(), 16);
+    }
+
+    #[test]
+    fn device_summary_matches_the_headers_actually_sent() {
+        // 摘要必须描述**线上实际发的那一份**：`hw_id()` 把硬件标识清成空串这层
+        // 也得体现，否则日志和报文对不上，对照就没意义了。
+        let t = TestDir::new("client-device-summary");
+        let mut d = DeviceProfile::for_account_in(t.home(), "13812348888");
+        d.device_id = "0123456789abcdef0123456789abcdef".into();
+        let c = Client::new(d);
+        let (headers, _session) = c.build_headers().unwrap();
+        for (key, value) in c.device_pairs() {
+            let sent = headers
+                .iter()
+                .find(|(k, _)| k == &key)
+                .unwrap_or_else(|| panic!("{key} 没有真的发出去"));
+            assert_eq!(&sent.1, &value, "{key} 摘要与实发值不一致");
+        }
+        let line = c.device_log_line();
+        assert!(line.starts_with("[device] "));
+        assert!(line.contains("DeviceId=0123…cdef"), "{line}");
+        assert!(!line.contains("0123456789abcdef0123456789abcdef"), "{line}");
+        assert!(!line.contains("13812348888"), "{line}");
+    }
+
+    #[test]
+    fn dumped_headers_never_carry_credentials() {
+        let t = TestDir::new("client-dump-headers");
+        let c = Client::new(DeviceProfile::for_account_in(t.home(), "dump")).with_credentials(
+            Credentials {
+                uid: Some("123".into()),
+                token: Some("tok-secret".into()),
+                unid: Some("unid-secret".into()),
+            },
+        );
+        let all = c.dump_headers().unwrap();
+        let text = format!("{all:?}");
+        assert!(!text.contains("tok-secret"), "{text}");
+        assert!(!text.contains("uid: Some"), "{text}");
+        // uid 的值不能出现（"123" 太短会被别的字段撞上，这里换成看整条）
+        assert!(
+            all.iter().any(|(k, v)| k == "token" && v == "<redacted>"),
+            "{all:?}"
+        );
+        assert!(
+            all.iter()
+                .any(|(k, v)| k == "tokenSign" && v == "<redacted>"),
+            "{all:?}"
+        );
+        assert!(
+            all.iter()
+                .any(|(k, v)| k == "headerSign" && v == "<redacted>"),
+            "{all:?}"
+        );
+        assert!(
+            all.iter().any(|(k, v)| k == "IMEI" && v == "empty"),
+            "{all:?}"
+        );
     }
 
     #[test]

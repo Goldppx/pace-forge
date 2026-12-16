@@ -502,6 +502,9 @@ pub fn dry_run(client: &Client, p: &RunParams, log: &mut Log) -> Result<RunOutco
     stage_t = std::time::Instant::now();
 
     // ④ 规划
+    // 规划也打一条设备摘要：这时还没发出提交请求，但用的就是这套设备身份，
+    // 前面几步的请求（policy / fence / points）已经带着它出去了。
+    log(&client.device_log_line_tagged("规划"));
     let stage = plan_stage(p, &pt, pick.as_ref(), start_ms, log)?;
     let TrackStage {
         cps,

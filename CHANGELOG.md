@@ -12,6 +12,11 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `pace-forge headers`（同义写法 `device headers`）：打印本次会发出去的完整请求头集合，按白名单脱敏——`DeviceId` 只留前 4 后 4，五个硬件标识只报 `empty` / `len=N`，`token`/`uid`/`tokenSign`/`headerSign` 一律 `<redacted>`，手机号形态的值即使混进 `deviceName` 也会被打掉；另给一行「设备身份指纹」（`DeviceId` 的 sha256 前 8 位）用于判断两次运行是不是同一套设备身份。不联网、不提交，用途是改配置前后的逐行对照。
+- 提交与规划两条链路各打一行 `[device]` 摘要（`[device] 规划 …` / `[device] 提交 …`），内容和上面的脱敏规则一致，回看日志就能知道那一次用的是哪套设备身份。
+
 ### 修复
 
 - **[仅修复]** 学校有效时段解析：`getHistoryConfig` 的 `data` 是数组、每日时段在 `campusConfigModel.randomValidTimes` 下，端点也见过时间戳数字；原实现按 `data.randomValidTimes[0].startTime` 且只认字符串，恒返回「拿不到学校时段」，内置调度的窗口约束与提交前的时段预检因而从未生效，日志每次刷新都打 `[schedule] … 拿不到学校时段，按窗口未知处理`。现在按数组/对象两种布局、字符串/时间戳两种端点解析（时间戳按本地时区换算为 `HH:MM:SS`），补单元测试。
