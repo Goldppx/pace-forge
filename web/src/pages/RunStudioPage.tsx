@@ -38,6 +38,7 @@ import type {
   StartTimePreview,
 } from '@/api/types';
 import { LeafletMap } from '@/components/LeafletMap';
+import { LogView } from '@/components/LogView';
 import { PaceCurveChart } from '@/components/PaceCurveChart';
 import { Badge, Button, Card, cn, Modal, useToast } from '@/components/ui';
 import {
@@ -2151,9 +2152,7 @@ export function RunStudioPage() {
                   </div>
                 </div>
                 {planResult.logs && planResult.logs.length > 0 && (
-                  <pre className="font-mono-num max-h-56 overflow-y-auto rounded-xl bg-[var(--subtle)] p-3 text-[11px] whitespace-pre-wrap text-[var(--ink)]">
-                    {planResult.logs.join('\n')}
-                  </pre>
+                  <LogView lines={planResult.logs} maxHeightClass="max-h-56" />
                 )}
               </div>
             ) : (
@@ -2386,14 +2385,12 @@ export function RunStudioPage() {
                 })()}
 
                 {planResult.logs && planResult.logs.length > 0 && (
-                  <details className="mt-4">
-                    <summary className="cursor-pointer text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)]">
-                      查看生成日志（{planResult.logs.length} 条）
-                    </summary>
-                    <pre className="font-mono-num mt-2 max-h-56 overflow-y-auto rounded-xl bg-[var(--subtle)] p-3 text-[11px] whitespace-pre-wrap text-[var(--ink)]">
-                      {planResult.logs.join('\n')}
-                    </pre>
-                  </details>
+                  <div className="mt-4">
+                    <div className="mb-1 text-xs font-medium text-[var(--muted)]">
+                      生成日志（{planResult.logs.length} 条，按阶段折叠）
+                    </div>
+                    <LogView lines={planResult.logs} maxHeightClass="max-h-64" />
+                  </div>
                 )}
               </>
             )}
@@ -2446,9 +2443,7 @@ export function RunStudioPage() {
               </div>
             </div>
             {runResult.logs && runResult.logs.length > 0 && (
-              <pre className="font-mono-num mt-3 max-h-60 overflow-y-auto rounded-xl bg-[var(--subtle)] p-3 text-[11px] whitespace-pre-wrap text-[var(--ink)]">
-                {runResult.logs.join('\n')}
-              </pre>
+              <LogView lines={runResult.logs} className="mt-3" maxHeightClass="max-h-80" />
             )}
           </Card>
         )}

@@ -168,6 +168,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.log-text {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .thin-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;
