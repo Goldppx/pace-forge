@@ -159,5 +159,45 @@ class StagedSecretsTest(unittest.TestCase):
         )
 
 
+class NonGitSecretsTest(unittest.TestCase):
+    """Outside a git repo the scanner falls back to a full scan, no traceback (issue #22)."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = Path(directory.name)
+        self.env = {
+            name: value for name, value in os.environ.items()
+            if not name.startswith("GIT_")
+        }
+
+    def scan(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCANNER), *args],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+    def test_non_git_dir_falls_back_without_traceback(self) -> None:
+        self.path = self.repo / "leak.txt"
+        self.path.write_text(FAKE_KEY, encoding="utf-8")
+
+        result = self.scan()
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stdout + result.stderr)
+        self.assertIn("退回全量扫描", result.stdout)
+        self.assertIn(self.path.name + ":1:", result.stdout)
+
+    def test_clean_non_git_dir_reports_zero(self) -> None:
+        (self.repo / "notes.txt").write_text("clean", encoding="utf-8")
+        result = self.scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("退回全量扫描", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
