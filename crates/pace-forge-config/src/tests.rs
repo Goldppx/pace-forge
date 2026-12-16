@@ -475,6 +475,23 @@ fn guard_replaces_and_restores() {
 }
 
 #[test]
+fn non_default_line_labels_the_actual_source() {
+    let dir = std::env::temp_dir().join(format!("pace-cfg-{}-{:x}", std::process::id(), micros()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.toml");
+    std::fs::write(&path, "[run]\nbulge_max = 100\n").unwrap();
+    let cfg = load_from(Some(path.to_str().unwrap()), &|name| {
+        (name == "PACE_CAD_SLOPE").then(|| "1.5".to_string())
+    })
+    .unwrap();
+    let _g = Guard::replace(cfg);
+    let line = non_default_line().expect("有非默认项时应给出一行");
+    assert!(line.contains("config.toml"), "toml 来源要标出来: {line}");
+    assert!(line.contains("env"), "env 来源要标出来: {line}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn secret_tokens_are_masked_in_key_values() {
     let mut cfg = Config::default();
     cfg.server.token = "hunter2".into();

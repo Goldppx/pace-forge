@@ -71,10 +71,11 @@ pub fn non_default_line() -> Option<String> {
     let values: HashMap<&str, &str> = kv.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let mut items: Vec<String> = Vec::new();
     for e in TABLE {
-        if cfg.sources.get(e.key).copied().unwrap_or(Default) == Default {
+        let source = cfg.sources.get(e.key).copied().unwrap_or(Default);
+        if source == Default {
             continue;
         }
-        items.push(format!("{}={}（{}）", e.env, values[e.key], "非默认"));
+        items.push(format!("{}={}（{}）", e.env, values[e.key], source.label()));
     }
     if items.is_empty() {
         None
