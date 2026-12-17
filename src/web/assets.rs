@@ -222,7 +222,17 @@ mod tests {
             "Layout 缺少底部标签栏"
         );
         assert!(layout.contains("pb-safe"), "标签栏没有适配底部安全区");
-        assert!(layout.contains("above-tabbar"), "内容区没有给标签栏留位");
+        // 底栏是 main 的兄弟节点、随文档流排布，所以内容区不再需要 above-tabbar 占位；
+        // 反过来要把住它没被改回覆盖式定位，否则手机上最后一块内容会被挡住。
+        let nav_at = layout
+            .find("aria-label=\"主导航\"")
+            .expect("Layout 缺少底部标签栏");
+        let nav_tag = &layout[nav_at..nav_at + layout[nav_at..].find('>').unwrap_or(0)];
+        assert!(nav_tag.contains("shrink-0"), "底部标签栏没有按文档流排布");
+        assert!(
+            !nav_tag.contains("fixed") && !nav_tag.contains("absolute"),
+            "底部标签栏变成了覆盖式定位，会挡住内容"
+        );
 
         let css = include_str!("../../web/src/index.css");
         assert!(css.contains("100dvh"), "移动端没有用动态视口高度");
