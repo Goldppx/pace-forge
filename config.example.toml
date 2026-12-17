@@ -50,6 +50,13 @@
 # env: PACE_RUN_MODE
 #run_mode = 2
 
+# 每公里圈 laps_json.avgPace 的单位。App「每公里数据」的配速列就是这个值：
+#   7.4.30 及更新 —— 按**十进制分钟**渲染：发 570 会显示 570'00"（发 9.5 才对）
+#   更早的版本   —— 按**秒**渲染：发 7.16 会显示 0'07"（发 436 才对）
+# auto 按 device.app_version 分界（>= 7.4.30 走十进制分钟），要对照实验就显式钉住。
+# env: PACE_LAP_PACE_UNIT
+#lap_pace_unit = "auto"
+
 # 几何采样间距（米，正数），只管形状不管上报节奏。
 # env: PACE_STEP_M
 #step_m = 5.0

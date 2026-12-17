@@ -262,6 +262,7 @@ pub fn audit_derived(body: &Value, pts: &[Value]) -> Vec<String> {
         body.get("totalSteps")
             .and_then(serde_json::Value::as_i64)
             .unwrap_or(0),
+        super::points::lap_pace_unit(),
     );
     if !laps.is_empty() {
         let sum_d: f64 = laps.iter().filter_map(|l| l["distance"].as_f64()).sum();

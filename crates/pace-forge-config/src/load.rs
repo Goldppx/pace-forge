@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::model::{Config, DEFAULT_APP_VERSION, FixedPoint, HwHeaders, PtScheme};
+use crate::model::{Config, DEFAULT_APP_VERSION, FixedPoint, HwHeaders, LapPaceUnit, PtScheme};
 use crate::registry::{TABLE, find_entry};
 use crate::value::{Source, Sources, Value};
 
@@ -231,6 +231,13 @@ impl Config {
                         "allnormal" => FixedPoint::AllNormal,
                         "server" => FixedPoint::FollowServer,
                         _ => FixedPoint::Auto,
+                    }
+                }
+                "run.lap_pace_unit" => {
+                    cfg.run.lap_pace_unit = match v.as_str() {
+                        "seconds" => LapPaceUnit::Seconds,
+                        "decimal_minutes" => LapPaceUnit::DecimalMinutes,
+                        _ => LapPaceUnit::Auto,
                     }
                 }
                 "run.fixed_strict" => cfg.run.fixed_strict = v.as_bool(),

@@ -936,8 +936,12 @@ pub fn detail_payload_rrid(
     // 等于告诉服务端「这条轨迹没有分段信息」——而圈配速、分段审核都读它。
     // 与点位同源：直接从即将上传的 pts 反解 totalDis/totalTime/bdA，
     // 步数按里程比例从 totalSteps 分配（真机点位里没有 steps 字段）。
-    let laps =
-        crate::api::submit::build_laps_from_points(pts, start_ms, i64::from(sim.total_steps));
+    let laps = crate::api::submit::build_laps_from_points(
+        pts,
+        start_ms,
+        i64::from(sim.total_steps),
+        crate::api::submit::lap_pace_unit(),
+    );
     // 分段配速：真机是「起步段 + 20 秒窗口 + 收尾段」，`avgSpeed` 填配速
     // （分/公里）而不是 m/s。这里和点位同源，段里程之和精确等于 totalDis。
     let segments =

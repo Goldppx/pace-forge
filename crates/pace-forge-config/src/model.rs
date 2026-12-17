@@ -156,6 +156,13 @@ pub struct Run {
     pub cad_intercept: Option<f64>,
     /// 步频回归斜率；None = 用内置默认 44.5。
     pub cad_slope: Option<f64>,
+    /// 每公里圈的 `laps_json.avgPace` 单位。
+    ///
+    /// 默认 **auto**：按上报的 `device.app_version` 判——`>= 7.4.30` 发十进制
+    /// 分钟、更早发秒/公里。两个口径都有实证，用错一边 App 的「每公里数据」
+    /// 配速列就会渲染成 `570'00"`（把秒当分钟）或 `0'07"`（把分钟当秒）。
+    /// 要对照实验就显式钉住 `seconds` / `decimal_minutes`。
+    pub lap_pace_unit: LapPaceUnit,
 }
 
 impl Default for Run {
@@ -180,8 +187,69 @@ impl Default for Run {
             ignore_cheat_flag: false,
             debug_order: false,
             dump_policy: String::new(),
+            lap_pace_unit: LapPaceUnit::Auto,
         }
     }
+}
+
+/// 每公里圈配速单位（`PACE_LAP_PACE_UNIT` / `run.lap_pace_unit`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LapPaceUnit {
+    /// 按 `device.app_version` 推断（默认）。
+    #[default]
+    Auto,
+    /// 秒/公里：`436` 表示 7'16"。
+    Seconds,
+    /// 十进制分钟/公里：`7.27` 表示 7'16"。
+    DecimalMinutes,
+}
+
+impl LapPaceUnit {
+    /// 配置里的字符串形态（`key_values` 与 TOML 用同一套写法）。
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Seconds => "seconds",
+            Self::DecimalMinutes => "decimal_minutes",
+        }
+    }
+
+    /// 把 `auto` 落到具体单位。
+    ///
+    /// 实测两头的实证：7.4.30 的 App 把 `570` 渲染成 `570'00"`（按十进制分钟，
+    /// rrid `1389055669`，issue #133）；更早的客户端把 `7.16` 渲染成 `0'07"`
+    /// （按秒）。所以单位随客户端版本走，`auto` 按 `>= 7.4.30` 分界。
+    #[must_use]
+    pub fn resolve(self, app_version: &str) -> Self {
+        match self {
+            Self::Auto => {
+                if version_at_least(app_version, 7, 4, 30) {
+                    Self::DecimalMinutes
+                } else {
+                    Self::Seconds
+                }
+            }
+            explicit => explicit,
+        }
+    }
+}
+
+/// `major.minor.patch` 逐段比较；缺段按 0 算，非数字段整条视为 0。
+fn version_at_least(version: &str, major: u32, minor: u32, patch: u32) -> bool {
+    let mut parts = version.split('.').map(|p| {
+        p.trim()
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|d| d.parse::<u32>().ok())
+            .unwrap_or(0)
+    });
+    let got = [
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    ];
+    got >= [major, minor, patch]
 }
 
 /// 点位 type 口径（`PACE_PT_SCHEME` / `run.pt_scheme`）。
@@ -342,6 +410,7 @@ impl Config {
                     self.run.dump_policy.clone()
                 },
             ),
+            ("run.lap_pace_unit", self.run.lap_pace_unit.as_str().into()),
         ]
     }
 }

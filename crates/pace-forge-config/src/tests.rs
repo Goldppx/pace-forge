@@ -429,6 +429,60 @@ fn choice_and_legacy_vocab_exact() {
     );
 }
 
+/// 每公里配速单位：`auto|seconds|decimal_minutes`，并按 appVersion 落定。
+#[test]
+fn lap_pace_unit_parses_and_resolves_by_app_version() {
+    let unit = |raw: &str| {
+        load_from(None, &|n| {
+            (n == "PACE_LAP_PACE_UNIT").then(|| raw.to_string())
+        })
+        .unwrap()
+        .run
+        .lap_pace_unit
+    };
+    assert_eq!(unit("auto"), LapPaceUnit::Auto);
+    assert_eq!(unit("seconds"), LapPaceUnit::Seconds);
+    assert_eq!(unit("sec"), LapPaceUnit::Seconds);
+    assert_eq!(unit("decimal_minutes"), LapPaceUnit::DecimalMinutes);
+    assert_eq!(unit("min"), LapPaceUnit::DecimalMinutes);
+    assert!(
+        load_from(None, &|n| {
+            (n == "PACE_LAP_PACE_UNIT").then(|| "minutes_float".to_string())
+        })
+        .is_err()
+    );
+    // 默认 auto：不写这个键时也要能落定
+    let cfg = load_from(None, &|_| None).unwrap();
+    assert_eq!(cfg.run.lap_pace_unit, LapPaceUnit::Auto);
+
+    // 分界线：7.4.30 起是十进制分钟（issue #133 的实证），更早是秒
+    assert_eq!(
+        LapPaceUnit::Auto.resolve("7.4.30"),
+        LapPaceUnit::DecimalMinutes
+    );
+    assert_eq!(
+        LapPaceUnit::Auto.resolve("7.4.31"),
+        LapPaceUnit::DecimalMinutes
+    );
+    assert_eq!(
+        LapPaceUnit::Auto.resolve("7.10.0"),
+        LapPaceUnit::DecimalMinutes
+    );
+    assert_eq!(LapPaceUnit::Auto.resolve("7.4.20"), LapPaceUnit::Seconds);
+    assert_eq!(LapPaceUnit::Auto.resolve("7.4.2"), LapPaceUnit::Seconds);
+    assert_eq!(
+        LapPaceUnit::Auto.resolve(DEFAULT_APP_VERSION),
+        LapPaceUnit::Seconds
+    );
+    assert_eq!(LapPaceUnit::Auto.resolve(""), LapPaceUnit::Seconds);
+    // 显式钉住时不再看版本
+    assert_eq!(LapPaceUnit::Seconds.resolve("7.4.30"), LapPaceUnit::Seconds);
+    assert_eq!(
+        LapPaceUnit::DecimalMinutes.resolve("7.4.20"),
+        LapPaceUnit::DecimalMinutes
+    );
+}
+
 /// TOML 里的数组 / datetime / 嵌套意外形态要报错，不能静默丢键。
 #[test]
 fn toml_array_values_are_rejected() {

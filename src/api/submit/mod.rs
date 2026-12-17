@@ -119,7 +119,7 @@ pub use self::marks::{
 use self::points::point_type_scheme;
 pub use self::points::{
     PointCursor, PointRunCtx, PointTypeScheme, build_laps_from_points, build_segments_from_points,
-    point_json_full,
+    lap_pace_unit, point_json_full,
 };
 pub use self::speed::{
     MAX_POINT_SPEED_MPS, MIN_REPORTED_SPEED_MPS, MIN_SEGMENT_SEC, avg_power_for, calorie_for,
@@ -2107,7 +2107,12 @@ mod tests {
         let sub = build(&p, &t, &[], &sim).unwrap();
         let arr: Vec<serde_json::Value> = sub.points.clone();
         // 真机点位里没有 steps 字段，圈步数由总步数按里程分配
-        let laps = build_laps_from_points(&arr, p.start_time_ms, i64::from(p.total_steps));
+        let laps = build_laps_from_points(
+            &arr,
+            p.start_time_ms,
+            i64::from(p.total_steps),
+            crate::config::LapPaceUnit::Seconds,
+        );
 
         assert_eq!(laps.len(), 3, "2400m 应切 3 圈，实际 {}", laps.len());
         let sum_d: f64 = laps.iter().map(|l| l["distance"].as_f64().unwrap()).sum();
@@ -2126,8 +2131,8 @@ mod tests {
         assert_eq!(sum_steps, i64::from(p.total_steps), "圈步数和应等于总步数");
         assert_eq!(laps[0]["lapIndex"], 1);
         assert_eq!(laps[2]["lapIndex"], 3);
-        // #76：一圈 1000m 跑 350s，avgPace 必须是 350（秒/公里），App 才能
-        // 格式化成 5'50"。发成十进制分钟（5.83）时 App 会显示 0'05"。
+        // 秒口径：一圈 1000m 跑 350s，avgPace 必须是 350（秒/公里），旧客户端
+        // 才能格式化成 5'50"。十进制分钟口径见 `lap_pace_is_decimal_minutes...`。
         let lap_pace = laps[0]["avgPace"].as_f64().unwrap();
         assert!(
             (lap_pace - 350.0).abs() < 1.0,
@@ -2135,9 +2140,11 @@ mod tests {
         );
     }
 
-    /// #76 的取证：`avgPace` 必须是秒/公里，不是十进制分钟。上面那条钉住的是
-    /// 整圈正好 1000m 的情形，这里用一个非整圈对照，防止有人把「小数分钟」
-    /// 又改回去时测试跟着一起漂。
+    /// 秒口径：`avgPace` 发秒/公里（旧客户端按秒渲染）。上面那条钉住的是整圈
+    /// 正好 1000m 的情形，这里用一个 436s/km 的非整圈对照。
+    ///
+    /// 单位不再全局固定——调 App 版本（issue #133），见
+    /// `lap_pace_is_decimal_minutes_for_7_4_30`。
     #[test]
     fn lap_pace_is_seconds_per_km_not_minutes() {
         let pts = vec![
@@ -2145,7 +2152,12 @@ mod tests {
             json!({"totalDis": 1000.0, "totalTime": 436.0, "bdA": 101.0}),
             json!({"totalDis": 2000.0, "totalTime": 872.0, "bdA": 102.0}),
         ];
-        let laps = build_laps_from_points(&pts, 1_790_000_000_000, 2000);
+        let laps = build_laps_from_points(
+            &pts,
+            1_790_000_000_000,
+            2000,
+            crate::config::LapPaceUnit::Seconds,
+        );
         assert_eq!(laps.len(), 2);
         for lap in &laps {
             let pace = lap["avgPace"].as_f64().unwrap();
@@ -2153,6 +2165,32 @@ mod tests {
                 (pace - 436.0).abs() < 1.0,
                 "7'16\"/km 应发 436 秒，实际 {pace}（若是 7.27 则又退回了十进制分钟）"
             );
+        }
+    }
+
+    /// 十进制分钟口径：7.4.30 的 App 把这个字段当分钟渲染（issue #133）。
+    ///
+    /// 实证换算：570s/km 应发 9.5（显示 9'30"）、436s/km 应发 7.27（7'16"）、
+    /// 46s/0.14km = 328.3s/km 应发 5.47。发成秒就会显示成 `570'00"`。
+    #[test]
+    fn lap_pace_is_decimal_minutes_for_7_4_30() {
+        let pts = vec![
+            json!({"totalDis": 0.0, "totalTime": 0.0, "bdA": 100.0}),
+            json!({"totalDis": 1000.0, "totalTime": 570.0, "bdA": 101.0}),
+            json!({"totalDis": 2000.0, "totalTime": 1006.0, "bdA": 102.0}),
+        ];
+        let laps = build_laps_from_points(
+            &pts,
+            1_790_000_000_000,
+            2000,
+            crate::config::LapPaceUnit::DecimalMinutes,
+        );
+        assert_eq!(laps.len(), 2);
+        assert!((laps[0]["avgPace"].as_f64().unwrap() - 9.5).abs() < 0.01);
+        assert!((laps[1]["avgPace"].as_f64().unwrap() - 7.27).abs() < 0.01);
+        // 分钟口径下不能再出现三位数（那是秒被当分钟渲染的形态）
+        for lap in &laps {
+            assert!(lap["avgPace"].as_f64().unwrap() < 60.0);
         }
     }
 
@@ -2193,7 +2231,12 @@ mod tests {
         // 圈爬升是逐点累加（真机每公里 ~55m），总爬升是平滑后累加（真机
         // 17~22m）——这两个口径本来就不一致，App 那边也是分开算的。
         // 只要求前者不小于后者：平滑只会削掉噪声，不该凭空造出爬升。
-        let laps = build_laps_from_points(&arr, p.start_time_ms, i64::from(p.total_steps));
+        let laps = build_laps_from_points(
+            &arr,
+            p.start_time_ms,
+            i64::from(p.total_steps),
+            crate::config::LapPaceUnit::Seconds,
+        );
         let lap_sum: f64 = laps
             .iter()
             .map(|l| l["elevationGain"].as_f64().unwrap())
@@ -3013,7 +3056,12 @@ mod tests {
         let sub = build(&p, &t, &[], &sim).expect("build");
         let pts = sub.points.clone();
         let segs = build_segments_from_points(&pts, p.start_time_ms, i64::from(p.total_steps));
-        let laps = build_laps_from_points(&pts, p.start_time_ms, i64::from(p.total_steps));
+        let laps = build_laps_from_points(
+            &pts,
+            p.start_time_ms,
+            i64::from(p.total_steps),
+            crate::config::LapPaceUnit::Seconds,
+        );
         (p, t, pts, segs, laps)
     }
 

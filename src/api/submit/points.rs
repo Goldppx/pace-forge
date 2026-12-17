@@ -513,17 +513,40 @@ pub(super) fn id_base(seed: u64, span: i64) -> i64 {
     ((seed ^ seed.rotate_left(17)) % span) as i64
 }
 
+/// 圈的配速数值：`seconds` 给秒/公里，`decimal_minutes` 给十进制分钟/公里。
+///
+/// 两者保留同样的两位小数——真机 App 自录样本显示 `07'29"` 对应 `7.48`
+/// （= 449 s / 60），所以分钟口径两位小数就是真机精度。
+fn lap_pace_value(lap_t_sec: f64, lap_d_m: f64, unit: crate::config::LapPaceUnit) -> f64 {
+    let sec_per_km = lap_t_sec / (lap_d_m / 1000.0);
+    match unit {
+        crate::config::LapPaceUnit::DecimalMinutes => sec_per_km / 60.0,
+        _ => sec_per_km,
+    }
+}
+
+/// 本次提交该用的配速单位：读配置，`auto` 按 `device.app_version` 落定。
+#[must_use]
+pub fn lap_pace_unit() -> crate::config::LapPaceUnit {
+    let cfg = crate::config::global();
+    cfg.run.lap_pace_unit.resolve(&cfg.device.app_version)
+}
+
 /// 从已组装好的点位数组切圈（每 1000m 一圈，末圈 `isFullLap=false`）。
 ///
 /// 结构对齐真机 OBS `laps_json`（14 个字段）：
-/// `avgPace` 用**秒/公里**、`avgStride` 用厘米、`elevationGain` 按圈内
-/// 正增量累计、`endAltRel` 相对首点海拔。
+/// `avgStride` 用厘米、`elevationGain` 按圈内正增量累计、`endAltRel`
+/// 相对首点海拔。
 ///
-/// `avgPace` 的单位曾是十进制分钟/公里（如 7.16 表示 7'10"），这是从参考实现
-/// 里读岔了——上游 `wire.rs` 写的是「按秒/公里写入，供客户端格式化为分:秒」。
-/// 实测证据（#76）：2km/14min 的记录提交成功后，App「每公里数据」的配速列
-/// 显示 `0'07"`、`0'06"`，正好是把 7.16 / 6.44 当秒渲染的结果；真实应显示
-/// 7'16" / 6'44"。所以这里按秒发，App 才会把 436 渲染成 7'16"。
+/// `avgPace` 的单位**跟客户端版本走**（见 `config::LapPaceUnit::resolve`）：
+///
+/// - `>= 7.4.30` 的 App 把数值当**十进制分钟**渲染：发 `570` 显示 `570'00"`、
+///   发 `7.5` 显示 `7'30"`（实测 rrid `1389055669`，issue #133，末圈
+///   `328'16"` 正好是 328.3 分钟 = 0.3×60 秒）。
+/// - 更早的客户端把数值当**秒**渲染：发 `7.16` 显示 `0'07"`（rrid
+///   `1387369171`，2km/14min）。早先这条注释把这个样本记成「#76」，但本仓库
+///   #76 是南华大学的围栏问题，引用号记错了；样本本身是真的，两侧各有一条
+///   rrid，所以单位只能跟着客户端版本走（issue #133）。
 ///
 /// pace 原来发空数组。真机跑 2 公里必有 2 圈，空数组等于「这条轨迹没有
 /// 分段信息」，而服务端的分段审核、圈配速展示都读这一列。
@@ -531,8 +554,14 @@ pub(super) fn id_base(seed: u64, span: i64) -> i64 {
 /// `total_steps` 是全程步数：真机点位里**没有** `steps` 字段，所以圈步数
 /// 不能再从点位反解，改成按「圈内里程 / 全程里程 × 全程步数」分配，
 /// 这样各圈 `step` 之和仍然精确等于 `totalSteps`（`audit_derived` 会核对）。
+///
 #[must_use]
-pub fn build_laps_from_points(pts: &[Value], start_ms: i64, total_steps: i64) -> Vec<Value> {
+pub fn build_laps_from_points(
+    pts: &[Value],
+    start_ms: i64,
+    total_steps: i64,
+    unit: crate::config::LapPaceUnit,
+) -> Vec<Value> {
     let mut laps: Vec<Value> = Vec::new();
     let Some(last) = pts.last() else { return laps };
     let last_dis = last
@@ -584,7 +613,11 @@ pub fn build_laps_from_points(pts: &[Value], start_ms: i64, total_steps: i64) ->
         let idx = laps.len() as i64 + 1;
         laps.push(json!({
             "avgCadence": if lap_t > 0 { json!(r2(lap_steps as f64 / (lap_t as f64 / 60.0))) } else { Value::Null },
-            "avgPace": if lap_t > 0 && lap_d > 0.0 { json!(r2(lap_t as f64 / (lap_d / 1000.0))) } else { Value::Null },
+            "avgPace": if lap_t > 0 && lap_d > 0.0 {
+                json!(r2(lap_pace_value(lap_t as f64, lap_d, unit)))
+            } else {
+                Value::Null
+            },
             "avgStride": if lap_steps > 0 { json!(r2(lap_d / lap_steps as f64 * 100.0)) } else { Value::Null },
             "cumulativeDuration": t_now,
             "distance": r4(lap_d),

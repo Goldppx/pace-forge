@@ -89,6 +89,20 @@ pub(crate) fn parse_hw_headers(raw: &str) -> Result<Value, String> {
     }
 }
 
+/// 每公里配速单位：`auto|seconds|decimal_minutes`，另认 `sec` / `min` 简写。
+pub(crate) fn parse_lap_pace_unit(raw: &str) -> Result<Value, String> {
+    match raw.to_ascii_lowercase().as_str() {
+        "auto" => Ok(Value::Str("auto".into())),
+        "seconds" | "sec" | "s" => Ok(Value::Str("seconds".into())),
+        "decimal_minutes" | "minutes" | "min" | "decimal" => {
+            Ok(Value::Str("decimal_minutes".into()))
+        }
+        other => Err(format!(
+            "要 auto / seconds / decimal_minutes 之一，收到 {other:?}"
+        )),
+    }
+}
+
 /// 点位口径：`auto|old|marks|new`，marks 归一成 old。原文精确匹配。
 pub(crate) fn parse_pt_scheme(raw: &str) -> Result<Value, String> {
     match raw {

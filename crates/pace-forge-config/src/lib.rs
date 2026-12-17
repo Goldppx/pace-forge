@@ -37,7 +37,8 @@ mod value;
 
 pub use load::{CONFIG_FILE_NAME, load};
 pub use model::{
-    Config, DEFAULT_APP_VERSION, Device, FixedPoint, HwHeaders, Network, PtScheme, Run, Server,
+    Config, DEFAULT_APP_VERSION, Device, FixedPoint, HwHeaders, LapPaceUnit, Network, PtScheme,
+    Run, Server,
 };
 pub use runtime::{Guard, global, non_default_line, store};
 pub use value::{Source, Sources, Value};
