@@ -24,11 +24,13 @@ pace-forge 不是我一个人写出来的。协议结论、轨迹模型和控制
 
 ## 移植
 
-有两份工作没走 PR，是核对了 fork 之后移植进主干的，这里单独说清楚。
+有几份工作没走 PR，是核对了 fork 之后移植进主干的，这里单独说清楚。
 
-[@r3vonutto-g](https://github.com/r3vonutto-g) 做了第五代的真机模板回放——把真机截图逐像素数字化成配速、停步和海拔模板，生成时按目标时长与里程拉伸，采样侧和仿真侧对同一条连续曲线取样。步频和步幅按 2026-12 设备重新标定（34.4/44.5 改成 65.4/37.4）、GPS 掉点换成哈希挑选、`PACE_CHECK_DUMP` 逐点导出，也都是他的。原型见 `r3vonutto-g/pace-forge` 的 `a7f25dd`、`eb91287`、`ad7c955`；移植时保留了主干的起步窗口口径，步频仍走回归标定。
+[@r3vonutto-g](https://github.com/r3vonutto-g) 做了第五代的真机模板回放——把真机截图逐像素数字化成配速、停步和海拔模板，生成时按目标时长与里程拉伸，采样侧和仿真侧对同一条连续曲线取样。步频和步幅按 2026-12 设备重新标定（34.4/44.5 改成 65.4/37.4）、GPS 掉点换成哈希挑选、`PACE_CHECK_DUMP` 逐点导出，也都是他的。原型见 `r3vonutto-g/pace-forge` 的 `a7f25dd`、`eb91287`、`ad7c955`；移植时保留了主干的起步窗口口径，步频仍走回归标定。后来又搬了两批贴近真机的修正（`b0ae756`、`1de488b`）：海拔改回真机 600 点原曲线按时间轴回放、配速加入 55 秒槽的短期加速与怠速事件、步频目标随配速和步幅联动、路线只收闭合水面并按查询框裁剪（顺手挡住巨型障碍导致的绕远）、打卡点按首次经过选点。
 
 [@Lvaxy-dup](https://github.com/Lvaxy-dup) 写了现在这套 React 控制台（`web/src`），常用路线预设的数据模型和迁移包的思路也来自他。原型见 `Lvaxy-dup/pace-forge` 的 `ce8eb28`（MIT）。主干保留了原有引擎、调度和 Android/CI，补齐了前端需要的后端接口，另加了定时计划页和桌面外壳；后来的账号字段、地图视野稳定性、操场切向自适应三个修复也是他提的。
+
+[@windy664](https://github.com/windy664) 的操场跑道卫星识别也移植了进来：规划操场绕圈时先拉打卡点质心周围的高德 z18 卫星瓦片，按跑道铺装颜色（红或蓝）提取连通环带、用主轴和椭圆残差确认是整圈跑道，再按外沿尺寸量出椭圆的中心、朝向与半径；深栗色、被树荫或看台截断的跑道改从内场草地反推，纯草坪足球场会被拒掉。按点位序和空间环序两种操场绕圈都先试它，识别不到或打卡点不在椭圆上再退回原来的几何反推与样条闭环；控制台地图也顺手改成默认卫星影像。原型见 `windy664/pace-forge` 的 `0e3eeec`、`4725833`、`deaffb7`、`e72de4d`。
 
 ## 样本
 
@@ -42,7 +44,7 @@ pace-forge 不是我一个人写出来的。协议结论、轨迹模型和控制
 
 运行时依赖和许可证清单在 [THIRD-PARTY.md](../THIRD-PARTY.md)，全文在 `THIRD-PARTY-LICENSES/`。
 
-`src/api/gt4.rs`、`src/api/gt4image.rs`、`src/api/cheat.rs`、`src/api/guard.rs` 四个文件衍生自 NekoSportsWorldTool（CC BY-NC 4.0），按该协议分发，禁止商业使用，引用范围见 THIRD-PARTY.md。
+`src/api/gt4.rs`、`src/api/gt4image.rs`、`src/api/cheat.rs`、`src/api/guard.rs` 四个文件衍生自 [@YanamiNeko](https://github.com/YanamiNeko) 的 NekoSportsWorldTool（CC BY-NC 4.0），按该协议分发，禁止商业使用，引用范围见 THIRD-PARTY.md。
 
 控制台运行时依赖（React 生态、Leaflet 等，逐项清单见 [THIRD-PARTY.md](../THIRD-PARTY.md)「控制台前端运行时依赖」一节）的许可文本随 `app.js` 一起打包，`THIRD-PARTY-LICENSES/WebConsole-Runtime.txt` 是逐项核对后的版本。
 
