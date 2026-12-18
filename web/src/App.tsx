@@ -13,13 +13,17 @@ import { RunStudioPage } from '@/pages/RunStudioPage';
 import { SchedulePage } from '@/pages/SchedulePage';
 import { SettingsPage } from '@/pages/SettingsPage';
 
+/**
+ * 控制台入口闸：只管**控制台口令**（`PACE_FORGE_TOKEN`，缺/错是
+ * `401 + kind: console_auth`）。
+ *
+ * 受控运动账号的登录态**不在这里拦**（issue #134）：`/api/me` 在没有 current
+ * 账号时回 `{ok:false}`、`loggedIn:false` 时回 false，这些都属于「某个账号自己
+ * 的事」——退出一个账号不该把整个控制台锁在登录页，否则账号管理、设置、关于
+ * 都进不去。没有账号时由 Layout 顶部横幅提示去账号管理页登录/切换。
+ */
 function AuthGate({ children }: { children: ReactNode }) {
-  const {
-    data: me,
-    isPending,
-    isError,
-    error,
-  } = useQuery({
+  const { isPending, error } = useQuery({
     queryKey: ['me'],
     queryFn: () => api.me(),
     retry: false,
@@ -33,10 +37,7 @@ function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (isError || !me || !me.loggedIn) {
-    if (error instanceof ApiError && error.status === 401 && error.kind === 'console_auth') {
-      return <Navigate to="/login" replace />;
-    }
+  if (error instanceof ApiError && error.status === 401 && error.kind === 'console_auth') {
     return <Navigate to="/login" replace />;
   }
 

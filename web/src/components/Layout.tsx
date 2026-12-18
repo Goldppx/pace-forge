@@ -27,6 +27,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '@/api/client';
 import type { AccountItem } from '@/api/types';
+import { AccountBanner } from '@/components/AccountBanner';
 import { CommandPalette } from '@/components/CommandPalette';
 import { ConnectionBanner } from '@/components/ConnectionBanner';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -722,6 +723,7 @@ export function Layout() {
           </header>
 
           <ConnectionBanner />
+          <AccountBanner />
 
           {/* Content Scroll Area */}
           <main className="thin-scrollbar min-h-0 flex-1 overflow-x-clip overflow-y-auto">
