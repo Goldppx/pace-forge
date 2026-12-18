@@ -568,7 +568,10 @@ fn local_check(dist_km: f64, dur_min: f64) {
     if let Ok(path) = std::env::var("PACE_CHECK_DUMP") {
         use std::io::Write;
         if let Ok(mut f) = std::fs::File::create(&path) {
-            let _ = writeln!(f, "i,t_sec,dd_m,speed,cadence,stride_m");
+            // 海拔列与上报路径同口径（`replay::altitude_seeded_at`，区间取真机
+            // 245.6~305.9m、标定点距 alt_scale=1.0），用于离线画图对照。
+            let _ = writeln!(f, "i,t_sec,dd_m,speed,cadence,stride_m,alt_m");
+            let (alt_lo, alt_span) = (245.6f64, 60.3f64);
             for i in 0..pts3.len() {
                 let dd = if i == 0 {
                     0.0
@@ -578,17 +581,28 @@ fn local_check(dist_km: f64, dur_min: f64) {
                         (pts3[i].0, pts3[i].1),
                     )
                 };
+                let t_sec = (pts3[i].2 - start_ms) as f64 / 1000.0;
+                let alt = alt_lo
+                    + alt_span
+                        * pace_forge::track::replay::altitude_seeded_at(
+                            start_ms as u64,
+                            t_sec,
+                            total_sec as f64,
+                            alt_span,
+                            1.0,
+                        );
                 // 末点没有「下一段」，逐点派生量留空而不是写 NaN。
                 let cell = |v: Option<f64>, fmt: fn(f64) -> String| v.map_or_else(String::new, fmt);
                 let _ = writeln!(
                     f,
-                    "{},{:.3},{:.3},{},{},{}",
+                    "{},{:.3},{:.3},{},{},{},{:.2}",
                     i,
-                    (pts3[i].2 - start_ms) as f64 / 1000.0,
+                    t_sec,
                     dd,
                     cell(sim.speeds.get(i).copied(), |v| format!("{v:.4}")),
                     cell(sim.cadences.get(i).copied(), |v| format!("{v:.2}")),
                     cell(sim.strides.get(i).copied(), |v| format!("{v:.4}")),
+                    alt,
                 );
             }
             drop(f);
