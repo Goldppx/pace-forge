@@ -64,6 +64,17 @@ pub struct Account {
     /// 是否启用（批量刷时跳过停用的）。
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// 服务端否掉这套凭据的时刻（毫秒，0 表示没被否过）。
+    ///
+    /// issue #138：`logged_in()` 原来只看本地 token/uid 非空，于是服务端回
+    /// 「token有误或缓存中token不存在」时，账号列表照旧显示「已登录」、批量刷
+    /// 照旧把它算成就绪。这里记下被否的时刻，让登录态与服务端一致；重新登录
+    /// 成功（`apply_login`）时清零。**不清 token**：留着才能一键重登。
+    #[serde(default)]
+    pub session_invalid_ms: i64,
+    /// 服务端否掉凭据时的原话，给界面显示原因用。
+    #[serde(default)]
+    pub session_error: String,
 }
 
 fn default_true() -> bool {
@@ -71,9 +82,17 @@ fn default_true() -> bool {
 }
 
 impl Account {
-    /// 是否已登录。
+    /// 是否已登录：**本地有凭据，且服务端还没否掉它**。
+    ///
+    /// 只看本地字段会把「token 已失效」显示成「已登录」（issue #138）。
     #[must_use]
     pub fn logged_in(&self) -> bool {
+        self.has_credentials() && self.session_invalid_ms == 0
+    }
+
+    /// 本地是否存着凭据（不管服务端认不认）。一键重登、退出登录用它。
+    #[must_use]
+    pub fn has_credentials(&self) -> bool {
         !self.token.is_empty() && !self.uid.is_empty()
     }
 

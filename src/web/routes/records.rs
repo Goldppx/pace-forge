@@ -193,7 +193,15 @@ pub(crate) fn handle_records(
     };
     match records::list_records(&client, page, size, sport) {
         Ok(data) => json_ok(request, data),
-        Err(e) => json_err_kind(request, &e),
+        Err(e) => {
+            // 会话被否要回写账号态，否则列表还写着「已登录」（issue #138）。
+            // 先取出 id 再放锁：if-let 的临时 guard 会活到块结束，直接嵌套上锁会死锁。
+            let current = lock_state(&state).current.clone();
+            if let Some(id) = current {
+                lock_state(&state).note_session_rejected(&id, &e);
+            }
+            json_err_kind(request, &e)
+        }
     }
 }
 

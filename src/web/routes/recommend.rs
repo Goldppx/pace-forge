@@ -786,12 +786,12 @@ pub(crate) fn handle_recommend(
         _ => (None, "none"),
     };
 
-    let maybe_client = {
+    let (maybe_client, policy_account) = {
         let st = lock_state(&state);
         if st.logged_in() {
-            st.client().cloned()
+            (st.client().cloned(), st.current.clone())
         } else {
-            None
+            (None, None)
         }
     };
 
@@ -800,6 +800,11 @@ pub(crate) fn handle_recommend(
         match policy::fetch_policy_for(client, run_mode) {
             Ok(p) => (p, "live", "已读取当前学校实时规则".to_string()),
             Err(primary_err) => {
+                // 会话被服务端否掉时回写账号态：不然界面显示「已登录」，
+                // 用户只看到一句「已使用保守默认规则」（issue #138）。
+                if let Some(id) = policy_account.as_deref() {
+                    lock_state(&state).note_session_rejected(id, &primary_err);
+                }
                 if run_mode == 2 {
                     (
                         policy::fallback_policy(),

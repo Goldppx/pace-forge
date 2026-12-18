@@ -875,6 +875,16 @@ pub fn expect_ok(body: &str) -> Result<Value, Error> {
             msg: hint,
         });
     }
+    // 会话被服务端否掉：有些接口只回一句中文、**不带业务码**
+    // （issue #138 实测 `message=token有误或缓存中token不存在`）。落到
+    // `Protocol` 会有三个后果：控制台按 502 显示「业务错误」、调度器当成
+    // 可重试的上游故障、账号列表照旧显示「已登录」。这里认出凭据类文案，
+    // 归 `Auth`——状态码 401、调度器判「需要重登」、账号标成需重登。
+    if session_rejected(msg) {
+        return Err(ErrorKind::Auth(format!(
+            "服务端不认这套凭据（{msg}）：会话已失效，去账号管理重新登录该账号"
+        )));
+    }
     Err(match code {
         Some(c) => ErrorKind::classify_vendor(c, msg),
         None => ErrorKind::Protocol {
@@ -882,6 +892,21 @@ pub fn expect_ok(body: &str) -> Result<Value, Error> {
             msg: format!("业务错误 message={msg}"),
         },
     })
+}
+
+/// 服务端这句 `message` 是在说「你的 token 我不认」吗？
+///
+/// 只认**同时**出现 token 与否定词的组合，避免把「设备异常」「不在有效时段」
+/// 这类同样无码的业务错误误判成掉登录。实测原文见 issue #138。
+#[must_use]
+pub fn session_rejected(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    if !lower.contains("token") {
+        return false;
+    }
+    ["有误", "不存在", "失效", "过期", "无效", "为空"]
+        .iter()
+        .any(|w| msg.contains(w))
 }
 
 #[cfg(test)]
@@ -1205,6 +1230,38 @@ mod tests {
         let (headers, _) = c.build_headers().unwrap();
         assert!(headers.iter().any(|(k, v)| k == "uid" && v == "123"));
         assert!(headers.iter().any(|(k, v)| k == "token" && v == "tok"));
+    }
+
+    /// issue #138：`message=token有误或缓存中token不存在`（**没有业务码**）
+    /// 必须归 `Auth`，不能落成 `Protocol`——否则控制台按 502 显示「业务错误」、
+    /// 调度器把它当可重试的上游故障、账号列表还写着「已登录」。
+    #[test]
+    fn token_rejection_without_code_is_auth() {
+        let e = expect_ok(r#"{"message":"token有误或缓存中token不存在"}"#).unwrap_err();
+        assert!(
+            matches!(e, ErrorKind::Auth(_)),
+            "无码的 token 拒绝要归 Auth，实际 {e:?}"
+        );
+        assert_eq!(e.http_status(), 401);
+        assert_eq!(e.kind_name(), "auth");
+        assert!(e.to_string().contains("重新登录"), "要给出下一步：{e}");
+    }
+
+    /// 同样是「无业务码」，但不是凭据问题的文案不能被误判成掉登录。
+    #[test]
+    fn other_codeless_messages_stay_protocol() {
+        for msg in ["不在有效时段", "设备异常", "参数不合法"] {
+            let body = format!(r#"{{"message":"{msg}"}}"#);
+            let e = expect_ok(&body).unwrap_err();
+            assert!(
+                matches!(e, ErrorKind::Protocol { .. }),
+                "{msg} 不该判成登录失效：{e:?}"
+            );
+        }
+        // token 出现但没有否定词，也不算
+        assert!(!session_rejected("token 校验通过"));
+        assert!(session_rejected("缓存中token不存在"));
+        assert!(session_rejected("Token已过期，请重新登录"));
     }
 
     #[test]

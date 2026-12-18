@@ -52,6 +52,7 @@ import {
   shouldAutoRelocateAnchor,
   toGcj02,
 } from '@/lib/geo';
+import { pickActivePolicy, ruleQueryStatus } from '@/lib/ruleStatus';
 
 function fmtPaceSec(secPerKm: number): string {
   if (!Number.isFinite(secPerKm) || secPerKm <= 0) return '—';
@@ -447,14 +448,27 @@ export function RunStudioPage() {
   });
 
   // 后台读取当前学校规则，驱动安全区仪表与步幅预警
-  const { data: policyRecommend } = useQuery({
+  const {
+    data: policyRecommend,
+    dataUpdatedAt: policyCheckedAt,
+    error: policyError,
+    isFetching: policyFetching,
+  } = useQuery({
     queryKey: ['recommend-policy', currentAccountId, sportType],
     queryFn: () => api.recommend({ sportType: Number(sportType) }),
     staleTime: 300_000,
     retry: 0,
   });
 
-  const activePolicy = recommendInfo?.policy ?? policyRecommend?.policy ?? null;
+  // issue #138：最近一次查询优先，「上次应用的参数」只在查询没结果时兜底。
+  const activePolicy = pickActivePolicy(policyRecommend?.policy, recommendInfo?.policy);
+
+  // 最近一次规则查询的状态，独立于「上次应用的参数」显示。
+  const policyStatus = ruleQueryStatus({
+    latest: policyRecommend,
+    error: policyError,
+    checkedAt: policyCheckedAt,
+  });
 
   const presets = presetsData?.items ?? [];
 
@@ -1582,11 +1596,44 @@ export function RunStudioPage() {
                 </div>
               )}
 
+              {/* issue #138：规则查询状态单独一行，旧的「已应用」卡片盖不住它 */}
+              {(policyStatus || policyFetching) && (
+                <div
+                  className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-1.5 text-[10.5px] ${
+                    policyStatus?.failed
+                      ? 'border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]'
+                      : policyStatus?.live
+                        ? 'border-[var(--border)] bg-[var(--subtle)]/50 text-[var(--muted)]'
+                        : 'border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]'
+                  }`}
+                >
+                  <span className="font-semibold">最近一次规则查询</span>
+                  {policyFetching && !policyStatus ? (
+                    <span>查询中…</span>
+                  ) : policyStatus?.failed ? (
+                    <span className="min-w-0 flex-1">{policyStatus.note}</span>
+                  ) : (
+                    <>
+                      <span>{policyStatus?.live ? '实时学校规则' : '未拿到实时规则'}</span>
+                      <span className="min-w-0 flex-1 truncate">{policyStatus?.note}</span>
+                    </>
+                  )}
+                  {!!policyStatus?.at && (
+                    <span className="font-mono-num shrink-0">
+                      {new Date(policyStatus.at).toLocaleTimeString('zh-CN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  )}
+                </div>
+              )}
+
               {recommendInfo && (
                 <div className="space-y-1.5 rounded-lg border border-[var(--brand)]/30 bg-[var(--brand)]/5 px-2.5 py-2 text-[11px]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-[var(--brand-text)]">
-                      全维度智能配参已应用（{recommendInfo.policyNote}）
+                      上次应用的参数（当时规则：{recommendInfo.policyNote}）
                     </span>
                     <div className="flex items-center gap-2">
                       {recommendInfo.minSafeDistance < recommendInfo.distance && (

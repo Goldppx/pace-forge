@@ -22,6 +22,12 @@ export interface AccountItem {
   uid: string;
   unid: string;
   loggedIn: boolean;
+  /** 服务端否掉了这套凭据（issue #138）：本地还留着 token，但要重登。 */
+  sessionInvalid?: boolean;
+  /** 被否时服务端的原话，只用来显示原因。 */
+  sessionError?: string;
+  /** 本地是否还存着凭据，决定能不能一键重登。 */
+  hasCredentials?: boolean;
   enabled: boolean;
   hasPassword: boolean;
   lastLoginMs: number;

@@ -43,6 +43,9 @@ pub(crate) fn account_view(a: &crate::api::accounts::Account, current: bool) -> 
         "uid": a.uid,
         "unid": a.unid,
         "loggedIn": a.logged_in(),
+        "sessionInvalid": a.session_invalid_ms > 0,
+        "sessionError": a.session_error,
+        "hasCredentials": a.has_credentials(),
         "enabled": a.enabled,
         "hasPassword": !a.password_enc.is_empty(),
         "lastLoginMs": a.last_login_ms,
@@ -87,7 +90,10 @@ pub(crate) fn handle_account_summary(
             out["todayKm"] = json!(km);
             out["todayCount"] = json!(count);
         }
-        Err(e) => out["todayError"] = json!(e.to_string()),
+        Err(e) => {
+            out["todayError"] = json!(e.to_string());
+            lock_state(&state).note_session_rejected(id, &e);
+        }
     }
 
     match crate::api::semester::fetch_goal(&client, 1) {
@@ -110,7 +116,10 @@ pub(crate) fn handle_account_summary(
             }
             out["semester"] = semester;
         }
-        Err(e) => out["semesterError"] = json!(e.to_string()),
+        Err(e) => {
+            out["semesterError"] = json!(e.to_string());
+            lock_state(&state).note_session_rejected(id, &e);
+        }
     }
 
     json_ok(request, out)

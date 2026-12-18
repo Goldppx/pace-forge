@@ -356,7 +356,9 @@ export function AccountsPage() {
                         {acc.loggedIn ? (
                           <Badge tone="success">已登录</Badge>
                         ) : (
-                          <Badge tone="danger">需重新登录</Badge>
+                          <Badge tone="danger">
+                            {acc.sessionInvalid ? '登录已失效' : '需重新登录'}
+                          </Badge>
                         )}
                         {acc.current && <Badge tone="info">当前</Badge>}
                         {!acc.enabled && <Badge tone="neutral">已停用</Badge>}
@@ -364,6 +366,12 @@ export function AccountsPage() {
                       <div className="font-mono-num mt-0.5 truncate text-xs text-[var(--muted)]">
                         {acc.username} · {acc.school || '—'}
                       </div>
+                      {/* issue #138：把服务端否掉凭据的原因摆出来，别只留一个红标签 */}
+                      {acc.sessionInvalid && acc.sessionError && (
+                        <div className="mt-1 text-[11px] leading-snug text-[var(--danger-text)]">
+                          {acc.sessionError}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

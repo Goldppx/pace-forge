@@ -595,6 +595,9 @@ fn apply_steps(
             last_login_ms: ba.last_login_ms,
             last_submit_ms: ba.last_submit_ms,
             enabled: ba.enabled,
+            // 备份里不带「被服务端否掉」的标记：那是当时那台机器上的会话状态，
+            // 导入后应当作待验证，第一次请求失败会重新标上（issue #138）。
+            ..Default::default()
         });
         report.accounts += 1;
     }

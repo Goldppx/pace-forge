@@ -140,6 +140,9 @@ impl State {
             a.last_login_ms = crate::crypto::envelope::now_ms();
             // 能登录成功就说明凭据有效，标记启用；否则 login-all 会一直跳过它
             a.enabled = true;
+            // 上一轮被服务端否掉的标记要清掉，否则重登成功也还显示「需重新登录」
+            a.session_invalid_ms = 0;
+            a.session_error.clear();
         }
         // 落盘放在建会话之前：device_scope 从磁盘读账号库解析 username，
         // 未落盘时退回 uid，同一账号会多出一套 device_id。
@@ -174,6 +177,26 @@ impl State {
         if let Err(e) = crate::api::accounts::save(&self.book) {
             eprintln!("保存账号库失败: {e}");
         }
+    }
+
+    /// 上游把这套凭据否了：把该账号标成需重新登录并落盘（issue #138）。
+    ///
+    /// 只认 `Auth`（`expect_ok` 已把「token有误/不存在」这类无码文案归到这里）。
+    /// 网络、限频、时段不符都不动登录态——那些重试就好，标成掉登录会误导。
+    /// token 不清，`has_credentials()` 仍为真，界面能直接一键重登。
+    pub(super) fn note_session_rejected(&mut self, id: &str, e: &Error) {
+        if !matches!(e, ErrorKind::Auth(_)) {
+            return;
+        }
+        let Some(a) = self.book.get_mut(id) else {
+            return;
+        };
+        if a.session_invalid_ms > 0 {
+            return;
+        }
+        a.session_invalid_ms = crate::crypto::envelope::now_ms();
+        a.session_error = e.to_string();
+        self.persist();
     }
 
     pub(super) fn end_account_session(
@@ -488,6 +511,36 @@ mod tests {
         assert_eq!(std::fs::read(dir.join(&kept[0])).unwrap(), b"\xffmalformed");
         assert!(!path.exists(), "坏文件不该继续占着原位等被覆盖");
         assert!(!restore_account_book(&dir).get("first").unwrap().logged_in());
+    }
+
+    /// issue #138：服务端否掉凭据后，账号不能再显示成已登录；重新登录要清标记。
+    #[test]
+    fn session_rejection_marks_account_until_next_login() {
+        let (_temp, mut state) = fixture("web-session-rejected");
+        let auth = Error::Auth("服务端不认这套凭据".into());
+        state.note_session_rejected("first", &auth);
+        let a = state.book.get("first").unwrap();
+        assert!(!a.logged_in(), "被服务端否掉就不算已登录");
+        assert!(a.has_credentials(), "token 要留着，界面才能一键重登");
+        assert!(a.session_invalid_ms > 0);
+        assert!(a.session_error.contains("凭据"));
+
+        // 网络/限频不该动登录态：重试就好，标成掉登录会误导
+        let profile = UserProfile::from_data(&serde_json::json!({
+            "uid": "uid-a",
+            "token": "fresh-key",
+            "unid": "test-unid",
+            "name": "同名测试账号",
+            "campusName": "测试校区",
+        }));
+        state.apply_login("first", &profile, false);
+        assert!(state.book.get("first").unwrap().logged_in());
+        state.note_session_rejected("first", &Error::Network("超时".into()));
+        state.note_session_rejected("first", &Error::RateLimit("稍后再试".into()));
+        let a = state.book.get("first").unwrap();
+        assert!(a.logged_in(), "非认证失败不能改登录态");
+        assert_eq!(a.session_invalid_ms, 0);
+        assert!(a.session_error.is_empty());
     }
 
     #[test]
