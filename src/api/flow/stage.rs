@@ -554,28 +554,16 @@ pub(super) fn plan_stage(
             // 本地手绘禁区。OSM 在国内校园基本是空白（实测某校区整个 bbox
             // 只有 15 个 way、76 个 node，一栋楼都没有），Overpass 拿不到轮廓
             // 时只能靠人自己在地图上圈。这份标注全账号共享，长期有效。
-            // 前端底图是高德瓦片，存下来的多边形是 GCJ-02，读取时转 BD-09。
-            let local = crate::track::roadnet::load_local_blockers();
+            // 存盘是 GCJ-02（高德底图上圈的），统一由 roadnet 转成 BD-09。
+            let local = crate::track::roadnet::load_local_blockers_bd09();
             if !local.is_empty() {
                 log(&format!("[block] 本地标注禁区 {} 块", local.len()));
-                v.extend(
-                    local
-                        .iter()
-                        .map(|p| to_bd(p, crate::api::coord::gcj02_to_bd09)),
-                );
+                v.extend(local);
             }
             v
         } else {
             log("[block] 纯几何模式：跳过 OSM 建筑/水体查询");
-            let local = crate::track::roadnet::load_local_blockers();
-            let v: Vec<Vec<(f64, f64)>> = local
-                .iter()
-                .map(|poly| {
-                    poly.iter()
-                        .map(|&(la, ln)| crate::api::coord::gcj02_to_bd09(la, ln))
-                        .collect()
-                })
-                .collect();
+            let v = crate::track::roadnet::load_local_blockers_bd09();
             if !v.is_empty() {
                 log(&format!("[block] 本地标注禁区 {} 块", v.len()));
             }
@@ -786,6 +774,32 @@ pub(super) fn plan_stage(
         let mut rng =
             rand::rngs::StdRng::seed_from_u64(if p.seed != 0 { p.seed } else { start_ms as u64 });
         let _ = &mut rng;
+        // 没有围栏（学校没配 `geoFences`）时走纯几何规划，避让在 `planner`
+        // 里做完了；但 ⑤ 采样还要拿同一份轮廓做穿墙判据——上报点从 5m 改成
+        // 15m 一步后，会出现「两端都在楼外、中间穿过楼」的弦，只能在这一层补点
+        // 绕开。所以这条支路也要把禁区带出去（BD-09，与轨迹同一坐标系）。
+        blockers_used = crate::track::roadnet::load_local_blockers_bd09();
+        if !blockers_used.is_empty() {
+            log(&format!(
+                "[block] 本地标注禁区 {} 块（无围栏，按几何规划避让）",
+                blockers_used.len()
+            ));
+            // 禁区盖住打卡点是死结：点位必须经过，禁区不该穿。避让之后
+            // ⑤ 采样还会把它推出 2m，点位精度就成了 2m 而不是 0——与其让
+            // 用户对着一张「为什么距离不是 0」的表猜，不如当场说清。
+            for (i, cp) in cps.iter().enumerate() {
+                for poly in &blockers_used {
+                    if crate::track::fence_route::contains(poly, cp.lat, cp.lng) {
+                        log(&format!(
+                            "! [block] 第 {} 个打卡点落在某块禁区内部——这个点必须经过，\
+                             那块禁区的避让对它无效（把禁区缩小或挪开才能绕）",
+                            i + 1
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
         plan(&req, &mut rng)?
     };
     // 指定了终点就核对一下末点：planner 里已经钉住了，但 flow 后面还有

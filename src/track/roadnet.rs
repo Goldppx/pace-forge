@@ -497,6 +497,32 @@ pub(crate) fn load_local_blockers_in(base: &std::path::Path) -> Vec<Vec<(f64, f6
     out
 }
 
+/// 本地手绘禁区，转成 **BD-09**（前端底图是高德瓦片，落盘的是 GCJ-02）。
+///
+/// 存盘的坐标系和规划用的坐标系不是一回事：禁区是人在高德底图上圈出来的
+/// GCJ-02，而围栏、打卡点、轨迹全是 BD-09。两者在国内要差几百米——河南某校区
+/// 实测同一个点 `(112.428567,34.602633)` 的 BD-09 是 `(112.434996,34.608916)`，
+/// 差 0.0064° 纬向 ≈ 900m（issue #135：地图上红线明明围着楼，轨迹照样穿楼，
+/// 因为避让一直在绕 900m 外的空地）。
+///
+/// 所有拿禁区做几何判断的地方都该用这份，不要直接 `load_local_blockers()`。
+#[must_use]
+pub fn load_local_blockers_bd09() -> Vec<Vec<(f64, f64)>> {
+    load_local_blockers_bd09_in(&home_dir())
+}
+
+/// 同上，但 HOME 基目录由调用方指定（测试注入隔离目录用）。
+pub(crate) fn load_local_blockers_bd09_in(base: &std::path::Path) -> Vec<Vec<(f64, f64)>> {
+    load_local_blockers_in(base)
+        .iter()
+        .map(|poly| {
+            poly.iter()
+                .map(|&(lat, lng)| crate::api::coord::gcj02_to_bd09(lat, lng))
+                .collect()
+        })
+        .collect()
+}
+
 /// 保存本地禁区。
 ///
 /// # Errors
@@ -1296,6 +1322,39 @@ mod tests {
         let t2 = TestDir::new("roadnet-blockers-empty");
         assert!(load_local_blockers_in(t2.home()).is_empty());
         assert!(!t2.data().exists(), "读路径不该创建数据目录");
+    }
+
+    /// 禁区存盘是 GCJ-02、规划用 BD-09：`load_local_blockers_bd09` 必须转，
+    /// 否则避让落在地图上几百米外的空地——河南某校区实测 `(112.428567,
+    /// 34.602633)` 的 BD-09 是 `(112.434996,34.608916)`，差约 900m
+    /// （issue #135：红线明明围着楼，轨迹照样穿楼）。
+    #[test]
+    fn local_blockers_are_converted_from_gcj02_to_bd09() {
+        let t = TestDir::new("roadnet-blockers-bd09");
+        // 河南某校区的一圈禁区，GCJ-02（高德底图上圈出来的原始坐标）
+        let gcj = vec![vec![
+            (34.602633_f64, 112.428567_f64),
+            (34.603000, 112.429200),
+            (34.603400, 112.428900),
+        ]];
+        save_local_blockers_in(t.home(), &gcj).unwrap();
+
+        let bd = load_local_blockers_bd09_in(t.home());
+        assert_eq!(bd.len(), 1);
+        assert_eq!(bd[0].len(), 3);
+        for (got, src) in bd[0].iter().zip(gcj[0].iter()) {
+            let want = crate::api::coord::gcj02_to_bd09(src.0, src.1);
+            assert!(
+                (got.0 - want.0).abs() < 1e-9 && (got.1 - want.1).abs() < 1e-9,
+                "每个点都要逐点转换: {got:?} vs {want:?}"
+            );
+        }
+        // 这条断言是防回归的核心：漏了转换两点会重合，位移 0m。
+        let shift = crate::track::geo::distance(bd[0][0], gcj[0][0]);
+        assert!(
+            shift > 200.0,
+            "GCJ-02 → BD-09 应位移几百米（实测该校区约 900m），当前 {shift:.0}m"
+        );
     }
 
     /// 空的水域/建筑结果不能写缓存：上游一次瞬时空响应不该把「这一带没有
