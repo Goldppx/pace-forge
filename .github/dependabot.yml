@@ -1,19 +1,42 @@
-# 轻量依赖巡检（#38）。只提 PR，不自动合并：报文逐字节敏感，依赖升级
-# 必须人工过一遍 `cargo test --locked` 再合。
+# 依赖巡检（#38）。只提 PR，不自动合并：报文逐字节敏感，依赖升级必须人工
+# 过一遍 `cargo test --locked` 再合。
+#
+# 节奏设为 weekly：monthly 时一次要处理十几条，攒着更容易拖成「全部关掉」；
+# 每周一条、量小，合起来才跟得上。改动本文件本身会立即触发一次检查。
 version: 2
 updates:
-  # Rust 依赖走 Cargo.lock
+  # Rust 依赖走 Cargo.lock。补丁与次版本合成一个 PR（噪音主要在补丁上），
+  # 主版本一律不提——RSA/AES/签名链路上的大版本要么改 API 要么改行为，
+  # 必须我们自己看 CHANGELOG 决定，不接受机器人开单。
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
     open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    commit-message:
+      prefix: "chore(deps)"
     groups:
-      # 补丁级升级打包成一个 PR，减少噪音；次版本仍单独提，便于逐个核对。
-      patch:
-        update-types: ["patch"]
-  # GitHub Actions 版本
+      cargo-patch-minor:
+        update-types: ["patch", "minor"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # GitHub Actions 版本。官方 action 的大版本升级通常只是换 node 运行时，
+  # 且 CI 会当场验证，所以这里不 ignore——留着才能跟上 checkout/cache 的
+  # 安全更新。
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    commit-message:
+      prefix: "chore(ci)"
+
+  # 前端（web/）故意不纳入版本巡检：CI 有一条硬门「提交的 web/dist 必须
+  # 等于新鲜 pnpm build 的产物」，而 Dependabot 只会改 package.json 与
+  # pnpm-lock.yaml，不会重新 build 并提交 dist，每条 PR 都会卡在
+  # dist-consistency 上。前端依赖靠 Dependabot alerts（安全更新）兜底，
+  # 常规升级跟着发版节奏手动做。
