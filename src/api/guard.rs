@@ -117,7 +117,11 @@ impl Guard {
     /// 失败时返回 [`Error`]：`ErrorKind` 区分登录态、限频、网络、厂商拒绝、围栏几何
     /// 与本机 IO，调用方按类别决定提示与是否重试。
     pub fn open(data_dir: &Path, uid: &str) -> Result<Self, Error> {
-        let path = Self::path_for(data_dir, uid);
+        Self::open_at(Self::path_for(data_dir, uid))
+    }
+
+    /// 按台账文件路径打开。`open`、锁内重读都走这里，解析规则只有一份。
+    fn open_at(path: PathBuf) -> Result<Self, Error> {
         let mut attempts: Vec<Attempt> = Vec::new();
         if path.exists() {
             let text = std::fs::read_to_string(&path).map_err(|e| {
@@ -305,17 +309,56 @@ impl Guard {
 
     /// 请求发出**之前**调用：写 pending 并做检查。
     ///
+    /// `check` 和 `append` 是「读-判-写」复合操作，`O_APPEND` 只能保证单次
+    /// 写入不交错，挡不住两个进程同时判定「无冲突」。所以整个判定过程持
+    /// 一把内核文件锁，并在锁内重读台账——另一进程可能刚写了一条 pending，
+    /// 内存里这份已经过期。锁随进程退出自动释放，不会留下陈旧锁文件。
+    ///
     /// # Errors
     ///
     /// 失败时返回 [`Error`]：`ErrorKind` 区分登录态、限频、网络、厂商拒绝、围栏几何
     /// 与本机 IO，调用方按类别决定提示与是否重试。
     pub fn begin(&mut self, uuid: &str, start_ms: i64, stop_ms: i64) -> Result<(), Error> {
+        let _lock = self.lock_exclusive()?;
+        self.reload()?;
         self.check(start_ms, stop_ms)?;
         self.append(Event::Pending {
             uuid: uuid.to_string(),
             start_ms,
             stop_ms,
         })
+    }
+
+    /// 台账的排他锁文件：与台账同目录、同名加 `.lock`。
+    fn lock_path(&self) -> PathBuf {
+        self.path.with_extension("jsonl.lock")
+    }
+
+    /// 取排他锁，返回持有句柄；`File` 一 drop 锁就释放。
+    fn lock_exclusive(&self) -> Result<std::fs::File, Error> {
+        let lock_path = self.lock_path();
+        if let Some(parent) = lock_path.parent() {
+            super::session::ensure_dir(parent)?;
+        }
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|e| {
+                ErrorKind::client(format!("打开台账锁 {} 失败: {e}", lock_path.display()))
+            })?;
+        f.lock().map_err(|e| {
+            ErrorKind::client(format!("锁定台账 {} 失败: {e}", lock_path.display()))
+        })?;
+        Ok(f)
+    }
+
+    /// 从磁盘重读台账，覆盖内存里的尝试列表。
+    fn reload(&mut self) -> Result<(), Error> {
+        let fresh = Self::open_at(self.path.clone())?;
+        self.attempts = fresh.attempts;
+        Ok(())
     }
 
     /// 拿到 rrid 之后调用。
@@ -421,6 +464,56 @@ mod tests {
         let g = Guard::open(&d, "u1").unwrap();
         assert!(!g.has_pending());
         assert!(g.check(T0, T0 + H).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 两个句柄（等价于两个进程）先后 begin 同一时间窗：后者必须看到前者
+    /// 刚写下的 pending。没有锁内重读时，后者内存里是空台账，会放行。
+    #[test]
+    fn begin_sees_pending_written_by_another_handle() {
+        let d = tmpdir("two-handles");
+        let mut first = Guard::open(&d, "u1").unwrap();
+        let mut second = Guard::open(&d, "u1").unwrap();
+        first.begin("uuid-a", T0, T0 + H).unwrap();
+        let err = second
+            .begin("uuid-b", T0 + H / 2, T0 + H + H / 2)
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("结果未知"),
+            "第二个句柄应被同一时间窗挡住，实际: {err}"
+        );
+        // 不重叠的窗口照常放行，别把别的时段一起拦死。
+        assert!(second.begin("uuid-c", T0 + 3 * H, T0 + 4 * H).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 锁是排他的：另一个线程持锁期间，本线程必须拿不到。
+    #[test]
+    fn lock_is_exclusive_across_threads() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let d = tmpdir("lock");
+        let g = Guard::open(&d, "u1").unwrap();
+        let held = g.lock_exclusive().unwrap();
+
+        let (tx, rx) = mpsc::channel();
+        let other = Guard::open(&d, "u1").unwrap();
+        let worker = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let r = other.lock_exclusive();
+            tx.send(started.elapsed()).unwrap();
+            drop(r);
+        });
+        // 主线程持锁 120ms，期间另一个线程应该一直阻塞。
+        std::thread::sleep(Duration::from_millis(120));
+        drop(held);
+        let waited = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        worker.join().unwrap();
+        assert!(
+            waited >= Duration::from_millis(80),
+            "第二个句柄等锁时间 {waited:?}，说明锁没有互斥"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
