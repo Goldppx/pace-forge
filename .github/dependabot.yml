@@ -22,6 +22,12 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+    # 注意：ignore 管不到安全更新。rsa（GHSA-c38w-74pg-36hr / CVE-2023-49092，
+    # Marvin 时序侧信道）的唯一修复版是 0.10.0，而 0.9 线永不出修复版，于是巡检
+    # 每周都会跑一次「cargo for rsa」并要求把 0.9 抬到 0.10，必然
+    # security_update_not_possible 失败。处置：GitHub 上把该 alert 以 not_used
+    # 关掉（本仓只做 RSA 公钥加密与验签，私钥从不出现在客户端），0.10 的破坏性
+    # 重写另起 issue 评估，不让巡检每周报错。
 
   # GitHub Actions 版本。官方 action 的大版本升级通常只是换 node 运行时，
   # 且 CI 会当场验证，所以这里不 ignore——留着才能跟上 checkout/cache 的
