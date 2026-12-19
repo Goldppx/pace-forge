@@ -5,20 +5,20 @@
 # 每周一条、量小，合起来才跟得上。改动本文件本身会立即触发一次检查。
 version: 2
 updates:
-  # Rust 依赖走 Cargo.lock。补丁与次版本合成一个 PR（噪音主要在补丁上），
-  # 主版本一律不提——RSA/AES/签名链路上的大版本要么改 API 要么改行为，
+  # Rust 依赖走 Cargo.lock。主版本一律不提——RSA/AES/签名链路上的大版本要么改 API 要么改行为，
   # 必须我们自己看 CHANGELOG 决定，不接受机器人开单。
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    # 不分组：workspace 里的 path 依赖（pace-forge-config / pace-forge-protocol）
+    # 也会进依赖快照，分组编译改动时 Dependabot 会去读这些本地 crate 的清单并
+    # 直接抛 `No Cargo.toml!` 把整个 job 打挂。宁可每周多条独立 PR，靠下面
+    # 5 条上限控量。
     open-pull-requests-limit: 5
     labels: ["dependencies"]
     commit-message:
       prefix: "chore(deps)"
-    groups:
-      cargo-patch-minor:
-        update-types: ["patch", "minor"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
