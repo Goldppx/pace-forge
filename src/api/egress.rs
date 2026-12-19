@@ -107,10 +107,14 @@ struct Probe {
 static CACHE: OnceLock<Mutex<Option<(Probe, Instant)>>> = OnceLock::new();
 const TTL: Duration = Duration::from_secs(300);
 
-/// 代理地址校验，返回**脱敏**描述（不含账号密码，可直接打日志）。
+/// 代理地址校验，返回可直接建的描述。
 ///
 /// 只认 `http://host:port`：ureq 2 的 `Proxy` 走 HTTP CONNECT，`socks5://`
 /// 需要额外 feature，这里先不给一个「写上了却不生效」的选项。
+///
+/// 带 `user:pass@` 的地址**明确拒绝**，不静默剥凭据：剥掉之后连接必然 407，
+/// 而面板上还显示「已配置」，用户无从判断是代理没通还是密码错了。落盘也只
+/// 能是明文，不如干脆不做。需要认证代理的，在本机起一层免认证转发。
 ///
 /// # Errors
 ///
@@ -121,8 +125,14 @@ pub fn parse_proxy(spec: &str) -> Result<String, Error> {
     let rest = spec.strip_prefix("http://").ok_or_else(|| {
         ErrorKind::client(format!("只支持 http:// 前缀的 CONNECT 代理，收到：{spec}"))
     })?;
-    // 去掉 user:pass@
-    let host_port = rest.rsplit('@').next().unwrap_or(rest);
+    if rest.contains('@') {
+        return Err(ErrorKind::client(
+            "暂不支持带账号密码的代理（http://user:pass@host:port）：凭据只能明文落盘，\
+             且剥掉后必然 407，所以这里直接拒绝。请改用免认证代理，或在本机起一层转发。"
+                .into(),
+        ));
+    }
+    let host_port = rest;
     let (host, port) = host_port.rsplit_once(':').ok_or_else(|| {
         ErrorKind::client(format!(
             "代理要带端口，例如 http://10.0.0.2:7890，收到：{host_port}"
@@ -410,17 +420,18 @@ mod tests {
         assert_eq!(roots.len(), baseline, "坏证书不该改变根库规模");
     }
 
-    /// 只认 http:// 且必须带端口；账号密码不能出现在脱敏描述里。
+    /// 只认 http:// 且必须带端口；带账号密码的明确拒绝，不静默剥。
     #[test]
     fn proxy_spec_is_validated_and_redacted() {
         assert_eq!(
             parse_proxy("http://10.0.0.2:7890").unwrap(),
             "http://10.0.0.2:7890"
         );
-        // 账号密码要脱掉
-        assert_eq!(
-            parse_proxy("http://user:pass@10.0.0.2:7890").unwrap(),
-            "http://10.0.0.2:7890"
+        // 带凭据的不能假装可用：剥掉就必然 407，直接报错
+        let err = parse_proxy("http://user:pass@10.0.0.2:7890").unwrap_err();
+        assert!(
+            err.to_string().contains("账号密码"),
+            "应明确说明不支持认证代理，实际: {err}"
         );
         // 前后空格不算错
         assert_eq!(parse_proxy("  http://h:1080  ").unwrap(), "http://h:1080");
