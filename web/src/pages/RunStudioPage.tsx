@@ -50,6 +50,7 @@ import {
   paceSamplesFromCoords,
   polylineLengthM,
   shouldAutoRelocateAnchor,
+  startupSecFor,
   toGcj02,
 } from '@/lib/geo';
 import { pickActivePolicy, ruleQueryStatus } from '@/lib/ruleStatus';
@@ -63,7 +64,9 @@ function fmtPaceSec(secPerKm: number): string {
 function estimateGait(vMps: number): { cadence: number; stride: number } {
   if (!(vMps > 0)) return { cadence: 0, stride: 0 };
   if (vMps >= 2.0) {
-    let cadence = Math.max(100, Math.min(210, 34.4 + 44.5 * vMps));
+    // 与后端 `biomech` 默认系数一致（2026-12 设备实测标定）。
+    // 旧值 34.4 / 44.5 是上一代口径，v=2.0 时比后端少 17 步/分。
+    let cadence = Math.max(100, Math.min(210, 65.4 + 37.4 * vMps));
     let stride = (vMps * 60) / cadence;
     if (stride > 1.7 || stride < 0.5) {
       stride = Math.max(0.5, Math.min(1.7, stride));
@@ -491,13 +494,13 @@ export function RunStudioPage() {
     return Number(duration) || 12;
   }, [autoDur, distance, paceMin, paceMax, duration]);
 
-  // 实时「平均配速 / 主体配速 / 步幅步频」安全区估算（与后端 15.5% 起步窗口及步态模型对齐）
+  // 实时「平均配速 / 主体配速 / 步幅步频」安全区估算（与后端 startup_sec 及步态模型对齐）
   const paceAnalysis = useMemo(() => {
     const dist = Number(distance);
     const durMin = computedDur;
     if (!(dist > 0) || !(durMin > 0)) return null;
     const totalSec = durMin * 60;
-    const startupSec = Math.round(totalSec * 0.155);
+    const startupSec = Math.round(startupSecFor(totalSec));
     const avgPaceSec = totalSec / dist;
     const bodyPaceSec = Math.max(60, (totalSec - startupSec) / (dist * (1 - 0.011)));
     const avgV = (dist * 1000) / Math.max(1, totalSec);

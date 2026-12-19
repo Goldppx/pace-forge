@@ -185,16 +185,30 @@ export function paceSamplesFromTrack(
 }
 
 /**
+ * 起步窗口的秒数，与后端 `track::startup_sec` 逐字对齐：
+ * `totalSec <= 20` 时为 0，否则 `min(40, totalSec / 10)`。
+ *
+ * 真机样本里这段时间的移动速度低到不参与配速统计，后端据此把它从主体配速
+ * 里扣掉。以前这里按 15.5% 无上限外推，15 分钟跑会算出 140 秒，比后端的
+ * 40 秒多出一大截，仪表显示的安全区就整体偏快。
+ */
+export function startupSecFor(totalSec: number): number {
+  if (!(totalSec > 20)) return 0;
+  return Math.min(40, totalSec / 10);
+}
+
+/**
  * 提交前预演：按相邻坐标的 haversine 距离估算逐点配速（分/公里）。
- * 跳过前约 15.5% 的起步未测速窗口，并将极慢点上限钳在真机最慢档 364'/km。
+ * 跳过起步未测速窗口（与后端同口径），并将极慢点上限钳在真机最慢档 364'/km。
  */
 export function paceSamplesFromCoords(coords: CoordLatLng[], durationSec: number): PaceSample[] {
   if (coords.length < 3 || !Number.isFinite(durationSec) || durationSec <= 0) return [];
   const n = coords.length;
   const dt = durationSec / (n - 1);
   if (dt <= 0) return [];
-  // 与后端 startup 窗口一致（15.5% 时长起步低速区在真机报文里写 0，不进曲线）
-  const startupSec = Math.min(durationSec * 0.155, Math.max(0, durationSec - dt * 4));
+  // 与后端 startup 窗口一致：起步低速区在真机报文里写 0，不进曲线。
+  // 再留出最后 4 个点的余量，避免把收尾段也当成静止。
+  const startupSec = Math.min(startupSecFor(durationSec), Math.max(0, durationSec - dt * 4));
   const out: PaceSample[] = [];
   for (let i = 1; i < n; i += 1) {
     const t = i * dt;

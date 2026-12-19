@@ -12,6 +12,7 @@ import {
   paceSamplesFromCoords,
   polylineLengthM,
   shouldAutoRelocateAnchor,
+  startupSecFor,
   toGcj02,
   wgs84ToGcj02,
 } from '@/lib/geo';
@@ -76,11 +77,18 @@ describe('distance and pace', () => {
   });
 
   it('drops the startup window from the curve and rejects degenerate input', () => {
-    const pts: [number, number][] = Array.from({ length: 11 }, (_, i) => [47 + i * 0.001, 123]);
+    // Same formula as the backend: totalSec <= 20 → 0, else min(40, totalSec / 10).
+    expect(startupSecFor(15)).toBe(0);
+    expect(startupSecFor(200)).toBe(20);
+    expect(startupSecFor(1000)).toBe(40);
+
+    // One point every 5s over 1000s: the first 7 points (5s..35s) fall inside the
+    // 40s startup window and are dropped, so the curve starts at 40s.
+    const pts: [number, number][] = Array.from({ length: 201 }, (_, i) => [47 + i * 0.0001, 123]);
     const samples = paceSamplesFromCoords(pts, 1000);
-    // 15.5% of 1000s is the startup window; the first 100s sample is dropped.
-    expect(samples[0].timeSec).toBe(200);
-    expect(samples).toHaveLength(9);
+    expect(samples[0].timeSec).toBe(40);
+    expect(samples).toHaveLength(193);
+
     expect(paceSamplesFromCoords(pts.slice(0, 2), 600)).toEqual([]);
     expect(paceSamplesFromCoords(pts, 0)).toEqual([]);
   });
