@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(v["consume"], json!("0"));
     }
 
-    /// 计时类的按次模式同样吃 jitter：乘积是小数时不能掉回 MIN_DURATION_MS。
+    /// 计时类的按次模式同样吃 jitter：乘积是小数时不能掉回 `MIN_DURATION_MS`。
     #[test]
     fn timed_count_keeps_fractional_jitter_duration() {
         // 200 × 240ms × 1.05 = 50400ms（小数乘积）；旧实现返回 None→0 后掉到 30s 下限
