@@ -12,7 +12,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 declare global {
   interface Window {
-    pfShell?: { getMode(): string; setTheme(theme: string, mode: ThemeMode): void };
+    pfShell?: { getMode(): string | null; requestThemePort(): void };
   }
 }
 
@@ -32,7 +32,9 @@ function systemDark(): boolean {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>(() => {
     try {
-      const saved = window.pfShell?.getMode() ?? localStorage.getItem(STORAGE_KEY);
+      const native = window.pfShell?.getMode?.();
+      if (native === 'light' || native === 'dark' || native === 'system') return native;
+      const saved = localStorage.getItem(STORAGE_KEY);
       if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
     } catch {
       // ignore
@@ -50,10 +52,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const resolved: 'light' | 'dark' = mode === 'system' ? (isSystemDark ? 'dark' : 'light') : mode;
 
+  const [port, setPort] = useState<MessagePort | null>(null);
+  useEffect(() => {
+    if (!window.pfShell?.requestThemePort) return;
+    let active: MessagePort | undefined;
+    const receive = (event: MessageEvent) => {
+      if (event.source !== null || event.data !== 'pf-theme' || !event.ports[0]) return;
+      active?.close();
+      active = event.ports[0];
+      setPort(active);
+    };
+    window.addEventListener('message', receive);
+    window.pfShell.requestThemePort();
+    return () => {
+      window.removeEventListener('message', receive);
+      active?.close();
+    };
+  }, []);
+
   useEffect(() => {
     document.documentElement.classList.toggle('dark', resolved === 'dark');
-    window.pfShell?.setTheme(resolved, mode);
-  }, [resolved, mode]);
+    port?.postMessage(`${mode}:${resolved}`);
+  }, [resolved, mode, port]);
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);

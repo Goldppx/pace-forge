@@ -14,6 +14,10 @@ use serde_json::{Value, json};
 use tiny_http::{Header, Response};
 
 pub(super) fn url_decode(s: &str) -> String {
+    decode_path_segment(&s.replace('+', " "))
+}
+
+pub(super) fn decode_path_segment(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -35,10 +39,6 @@ pub(super) fn url_decode(s: &str) -> String {
                     out.push(b[i]);
                     i += 1;
                 }
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
             }
             c => {
                 out.push(c);
@@ -250,6 +250,7 @@ mod tests {
 
     #[test]
     fn decodes_space_plus_and_percent() {
+        assert_eq!(super::decode_path_segment("a+b%20c%2Fd%2520"), "a+b c/d%20");
         assert_eq!(url_decode("xiaomi%2013"), "xiaomi 13");
         assert_eq!(url_decode("xiaomi+13"), "xiaomi 13");
         assert_eq!(url_decode("2211133C"), "2211133C");

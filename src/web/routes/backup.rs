@@ -13,6 +13,7 @@ use crate::backup;
 use crate::error::Error;
 use crate::web::dto::backup::{BackupExportForm, BackupImportForm};
 use crate::web::http::{json_err, json_err_kind, json_ok};
+use crate::web::state::{Shared, lock_state};
 
 /// 导出：`{passphrase}` → `{bundle}`。
 pub(crate) fn handle_backup_export(request: tiny_http::Request, body: &Value) -> Result<(), Error> {
@@ -47,7 +48,11 @@ pub(crate) fn handle_backup_export(request: tiny_http::Request, body: &Value) ->
 }
 
 /// 导入：`{passphrase, bundle, overwrite?}` → 各类恢复计数。
-pub(crate) fn handle_backup_import(request: tiny_http::Request, body: &Value) -> Result<(), Error> {
+pub(crate) fn handle_backup_import(
+    request: tiny_http::Request,
+    body: &Value,
+    state: &Shared,
+) -> Result<(), Error> {
     let form: BackupImportForm = match serde_json::from_value(body.clone()) {
         Ok(f) => f,
         Err(e) => return json_err(request, &format!("请求体不合法: {e}")),
@@ -58,7 +63,16 @@ pub(crate) fn handle_backup_import(request: tiny_http::Request, body: &Value) ->
     let Some(content) = form.content.as_deref().filter(|s| !s.is_empty()) else {
         return json_err(request, "请先选择迁移包文件");
     };
-    match backup::import(content, pass, form.overwrite.unwrap_or(false)) {
+    let result = {
+        let mut st = lock_state(state);
+        backup::import_with_book(content, pass, form.overwrite.unwrap_or(false)).map(
+            |(report, book)| {
+                st.install_imported_book(book);
+                report
+            },
+        )
+    };
+    match result {
         Ok(r) => json_ok(
             request,
             json!({
