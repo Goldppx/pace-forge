@@ -12,6 +12,8 @@ pace-forge 不是我一个人写出来的。协议结论、轨迹模型和控制
 
 [@fxb666fdfds](https://github.com/fxb666fdfds) 盯的是安全和本地数据这块容易出事的地方：提交前扫描暂存凭据、控制台凭据别出现在 URL 里、并发导出不能互相覆盖、切账号只清掉该清的那份会话。
 
+[@Goldppx](https://github.com/Goldppx) 补的是控制台日常使用里的细节：安卓端系统栏颜色跟随主题，而且主题写入改成只向控制台主页面投递的专用消息端口、校验来源和消息格式，不再让任意子帧改系统栏；账号备注可以本地保存、按备注搜索，备份导入后账号簿在同一把状态锁里同步，正在编辑的备注不会被旧簿覆盖，长备注按 Unicode 码点计数，路径段解码也不再把 `+` 当空格；地图上可以点选删除单个禁区。
+
 [@AptS-1547](https://github.com/AptS-1547) 把工程的底子垫了一遍——`ErrorKind` 类型化、厂商码统一分类、TOML 配置带环境变量覆盖层，都是那种改的时候不显眼、后面天天受益的活。他还最早把 lint 基线和类型化错误这些长期债摆到台面上。
 
 [@freefrozen](https://github.com/freefrozen) 补了 `review` 和 `tracks --top` 两个用起来很顺手的命令，也参与了操场拟合的边界判断。[@Xia111111line](https://github.com/Xia111111line) 做了主体配速和十秒桶的平滑，以及操场打卡点的空间顺序。[@QIQI-hub-eng](https://github.com/QIQI-hub-eng) 把「本地提交开关」和「账号违规名单」这两个以前共用一个绿点、容易看串的状态分开了。[@Qziky](https://github.com/Qziky) 最早搭起 Windows / Linux 预编译包和自动发布，三端发版是从他那儿起步的。
