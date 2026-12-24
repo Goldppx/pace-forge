@@ -38,6 +38,7 @@ pub(crate) fn account_view(a: &crate::api::accounts::Account, current: bool) -> 
         "id": a.id,
         "username": a.username,
         "label": a.label(),
+        "remark": a.remark,
         "name": a.name,
         "school": a.school,
         "uid": a.uid,
@@ -221,6 +222,7 @@ pub(crate) fn handle_add_account(
                 ..Default::default()
             };
             if let Some(old) = st.book.get(&id) {
+                acc.remark.clone_from(&old.remark);
                 acc.enabled = old.enabled;
                 acc.last_submit_ms = old.last_submit_ms;
             }
@@ -343,6 +345,34 @@ pub(crate) fn handle_switch(
     }
     st.current = Some(id.to_string());
     json_ok(request, json!({"current": id}))
+}
+
+pub(crate) fn handle_remark(
+    mut request: tiny_http::Request,
+    state: Shared,
+    id: &str,
+) -> Result<(), Error> {
+    let body = match crate::web::http::read_json(&mut request) {
+        Ok(v) => v,
+        Err(e) => return json_err_kind(request, &e),
+    };
+    let Some(remark) = body.get("remark").and_then(Value::as_str).map(str::trim) else {
+        return json_err(request, "请填写备注");
+    };
+    if remark.chars().count() > 40 || remark.chars().any(char::is_control) {
+        return json_err(request, "备注限 40 个字符，请勿使用控制字符");
+    }
+    let mut st = lock_state(&state);
+    let mut book = st.book.clone();
+    let Some(account) = book.get_mut(id) else {
+        return json_err(request, "账号不存在");
+    };
+    remark.clone_into(&mut account.remark);
+    if let Err(e) = crate::api::accounts::save(&book) {
+        return json_err_kind(request, &e);
+    }
+    st.book = book;
+    json_ok(request, json!({"id": id, "remark": remark}))
 }
 
 pub(crate) fn handle_toggle(

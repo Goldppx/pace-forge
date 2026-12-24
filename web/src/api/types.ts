@@ -14,6 +14,7 @@ export interface MeResponse {
 }
 
 export interface AccountItem {
+  remark?: string;
   id: string;
   username: string;
   label: string;
