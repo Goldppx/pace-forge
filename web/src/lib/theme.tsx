@@ -10,6 +10,12 @@ import {
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+declare global {
+  interface Window {
+    pfShell?: { getMode(): string; setTheme(theme: string, mode: ThemeMode): void };
+  }
+}
+
 interface ThemeContextValue {
   mode: ThemeMode;
   resolved: 'light' | 'dark';
@@ -26,7 +32,7 @@ function systemDark(): boolean {
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = window.pfShell?.getMode() ?? localStorage.getItem(STORAGE_KEY);
       if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
     } catch {
       // ignore
@@ -46,7 +52,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', resolved === 'dark');
-  }, [resolved]);
+    window.pfShell?.setTheme(resolved, mode);
+  }, [resolved, mode]);
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);

@@ -26,6 +26,7 @@ import java.net.Socket;
 
 /** 唯一的活动：起本地服务，等端口通了把控制台塞进 WebView。 */
 public final class MainActivity extends Activity {
+    private LinearLayout root;
     private WebView web;
     private TextView status;
     private int port;
@@ -44,7 +45,26 @@ public final class MainActivity extends Activity {
     }
 
     private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
+        root = new LinearLayout(this);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        if (Build.VERSION.SDK_INT >= 29) {
+            getWindow().setNavigationBarContrastEnforced(false);
+            getWindow().setStatusBarContrastEnforced(false);
+        }
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets safe = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                        | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return android.view.WindowInsets.CONSUMED;
+            }
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets.consumeSystemWindowInsets();
+        });
+        applyBars(getPreferences(MODE_PRIVATE).getBoolean("dark", false));
         root.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
         status.setText("正在启动本地服务 127.0.0.1:" + port + " …");
@@ -128,21 +148,24 @@ public final class MainActivity extends Activity {
 
     /** 页面主题变化时同步系统栏底色与图标明暗（浅色主题用深色图标）。 */
     private void applyBars(boolean dark) {
-        getWindow().setStatusBarColor(Color.parseColor(dark ? "#0F1115" : "#F2F4F8"));
-        getWindow().setNavigationBarColor(Color.parseColor(dark ? "#0F1115" : "#F2F4F8"));
-        int flags = dark
-                ? 0
-                : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            flags = dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        }
+        root.setBackgroundColor(dark ? Color.rgb(22, 25, 34) : Color.WHITE);
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        if (!dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         getWindow().getDecorView().setSystemUiVisibility(flags);
     }
 
     /** 注入到页面的 window.pfShell；方法运行在 WebView 的 JS 线程，切回 UI 线程再改窗口。 */
     public final class ShellBridge {
         @JavascriptInterface
-        public void setTheme(String theme) {
+        public String getMode() {
+            return getPreferences(MODE_PRIVATE).getString("mode", "light");
+        }
+
+        @JavascriptInterface
+        public void setTheme(String theme, String mode) {
+            getPreferences(MODE_PRIVATE).edit().putString("mode", mode)
+                    .putBoolean("dark", "dark".equals(theme)).apply();
             ui.post(() -> applyBars("dark".equals(theme)));
         }
     }
