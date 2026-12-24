@@ -49,7 +49,7 @@ const KDF_ROUNDS: u32 = 100_000;
 const MIN_PASSPHRASE_CHARS: usize = 6;
 
 /// 当前载荷格式版本。
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 /// 包里的账号（密码是**明文**，只在内存与密文出现过）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,7 +350,11 @@ fn collect(base: &Path, dir: &Path) -> BackupPayload {
         .map_or(0, |d| d.as_millis() as i64);
 
     BackupPayload {
-        format_version: FORMAT_VERSION,
+        format_version: if accounts_out.iter().any(|a| !a.remark.is_empty()) {
+            FORMAT_VERSION
+        } else {
+            1
+        },
         exported_at_ms,
         accounts: accounts_out,
         device_ids,
@@ -394,12 +398,12 @@ fn apply(
     dir: &Path,
     payload: &BackupPayload,
     overwrite: bool,
-) -> Result<ImportReport, Error> {
+) -> Result<(ImportReport, Book), Error> {
     let snapshot = snapshot_before_import(base, dir, payload)?;
     match apply_steps(base, dir, payload, overwrite) {
-        Ok(mut report) => {
+        Ok((mut report, book)) => {
             report.snapshot = Some(snapshot.to_string_lossy().into_owned());
-            Ok(report)
+            Ok((report, book))
         }
         Err(e) => match restore_snapshot(&snapshot) {
             Ok(()) => Err(ErrorKind::client(format!(
@@ -545,6 +549,9 @@ fn validate_accounts(accounts: &[BackupAccount]) -> Result<(), Error> {
                 a.id
             )));
         }
+        if a.remark.chars().count() > 40 || a.remark.chars().any(char::is_control) {
+            return Err(ErrorKind::client("迁移包内账号备注无效".into()));
+        }
         if a.name.len() > 128 || a.school.len() > 128 {
             return Err(ErrorKind::client(format!(
                 "迁移包内账号 {} 的名称/学校超长",
@@ -561,7 +568,7 @@ fn apply_steps(
     dir: &Path,
     payload: &BackupPayload,
     overwrite: bool,
-) -> Result<ImportReport, Error> {
+) -> Result<(ImportReport, Book), Error> {
     let mut report = ImportReport::default();
     validate_blockers(&payload.blockers)?;
     validate_accounts(&payload.accounts)?;
@@ -586,6 +593,13 @@ fn apply_steps(
         } else {
             seal_password(&ba.password)?
         };
+        let remark = if payload.format_version == 1 && ba.remark.is_empty() {
+            book.get(&ba.id)
+                .map(|a| a.remark.clone())
+                .unwrap_or_default()
+        } else {
+            ba.remark.clone()
+        };
         book.upsert(Account {
             id: ba.id.clone(),
             username: ba.username.clone(),
@@ -593,7 +607,7 @@ fn apply_steps(
             uid: ba.uid.clone(),
             token: ba.token.clone(),
             unid: ba.unid.clone(),
-            remark: ba.remark.clone(),
+            remark,
             name: ba.name.clone(),
             school: ba.school.clone(),
             last_login_ms: ba.last_login_ms,
@@ -644,7 +658,7 @@ fn apply_steps(
         crate::presets::save_in(dir, &list)?;
         report.presets = payload.presets.len();
     }
-    Ok(report)
+    Ok((report, book))
 }
 
 /// 导出前的内容清单：给网页「导出」按钮显示「这次会带走什么」。
@@ -699,6 +713,15 @@ pub fn export(passphrase: &str) -> Result<String, Error> {
 /// 前缀/编码不对、口令不对、HMAC 校验失败、包内 JSON 不合法、或落盘失败时
 /// 返回 [`Error`]；调用方应当先验证再写盘，失败时不要留下半份状态。
 pub fn import(content: &str, passphrase: &str, overwrite: bool) -> Result<ImportReport, Error> {
+    import_with_book(content, passphrase, overwrite).map(|(report, _)| report)
+}
+
+/// 返回同一笔成功导入的账号簿，供控制台在解锁前接管。
+pub(crate) fn import_with_book(
+    content: &str,
+    passphrase: &str,
+    overwrite: bool,
+) -> Result<(ImportReport, Book), Error> {
     let payload = open(content, passphrase)?;
     let base = home_dir();
     let dir = accounts_data_dir();
@@ -837,8 +860,9 @@ mod tests {
 
         // 目标机器：换台机器导进去
         let payload = open(&text, "correct horse").unwrap();
+        assert_eq!(payload.format_version, 2);
         let dir_dst = crate::api::session::data_dir_in(dst.home());
-        let report = apply(dst.home(), &dir_dst, &payload, false).unwrap();
+        let (report, _) = apply(dst.home(), &dir_dst, &payload, false).unwrap();
         assert_eq!(report.accounts, 1);
         assert_eq!(report.device_ids, 1);
 
@@ -854,6 +878,25 @@ mod tests {
             client::device_model_in(dst.home(), "13800000000").as_deref(),
             Some("PHK110")
         );
+    }
+
+    #[test]
+    fn legacy_merge_preserves_existing_remark() {
+        let temp = TestDir::new("old-backup-remark");
+        let mut book = Book::default();
+        book.upsert(Account {
+            id: "a".into(),
+            username: "user-a".into(),
+            remark: "晚跑".into(),
+            ..Default::default()
+        });
+        accounts::save_in(temp.home(), &book).unwrap();
+        let mut payload = collect(temp.home(), &temp.data());
+        payload.format_version = 1;
+        payload.accounts[0].remark.clear();
+        let (_, merged) = apply(temp.home(), &temp.data(), &payload, false).unwrap();
+        assert_eq!(merged.accounts[0].remark, "晚跑");
+        assert_eq!(accounts::load_in(temp.home()).accounts[0].remark, "晚跑");
     }
 
     /// 合并模式不碰本地手绘禁区，导入的那几块追加在后面。
@@ -872,7 +915,7 @@ mod tests {
         payload.presets.clear();
         payload.blockers = vec![vec![(5.0, 5.0), (6.0, 5.0), (6.0, 6.0)]];
 
-        let report = apply(home, &data, &payload, false).unwrap();
+        let (report, _) = apply(home, &data, &payload, false).unwrap();
         assert_eq!(report.blockers, 1);
         assert!(report.snapshot.is_some(), "导入必须留快照");
         let merged = crate::track::roadnet::load_local_blockers_in(home);

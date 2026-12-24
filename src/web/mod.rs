@@ -367,7 +367,7 @@ fn handle(mut request: tiny_http::Request, state: Shared) -> Result<(), Error> {
                 Ok(v) => v,
                 Err(e) => return json_err_code(request, 400, &e.to_string()),
             };
-            handle_backup_import(request, &body)
+            handle_backup_import(request, &body, &state)
         }
         (Method::Get, "/api/gates") => handle_gates_get(request),
         (Method::Post, "/api/gates") => {
@@ -473,7 +473,7 @@ fn handle(mut request: tiny_http::Request, state: Shared) -> Result<(), Error> {
             if let Some(rest) = path.strip_prefix("/api/accounts/") {
                 // /api/accounts/{id}/switch  |  /api/accounts/{id}  (DELETE)
                 let mut it = rest.splitn(2, '/');
-                let id = it.next().unwrap_or("").to_string();
+                let id = http::decode_path_segment(it.next().unwrap_or(""));
                 let action = it.next().unwrap_or("");
                 let force = query_param(&query, "force").is_some_and(|v| v == "1" || v == "true");
                 return match (method, action) {

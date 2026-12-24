@@ -40,6 +40,8 @@ export function AccountsPage() {
   const [editing, setEditing] = useState<AccountItem | null>(null);
   const [remark, setRemark] = useState('');
 
+  const remarkTooLong = Array.from(remark.trim()).length > 40;
+
   // Add account modal
   const [addOpen, setAddOpen] = useState(false);
   const [newUser, setNewUser] = useState('');
@@ -450,7 +452,7 @@ export function AccountsPage() {
                     size="sm"
                     disabled={isBusy}
                     onClick={() => {
-                      setEditing(acc);
+                      setEditing({ ...acc });
                       setRemark(acc.remark ?? '');
                     }}
                   >
@@ -546,10 +548,10 @@ export function AccountsPage() {
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!editing) return;
+            if (!editing || remarkTooLong) return;
             void runAction(editing.id, async () => {
               await api.saveRemark(editing.id, remark.trim());
-              setEditing(null);
+              setEditing((current) => (current === editing ? null : current));
               toast.push('备注已保存', 'success');
               await queryClient.invalidateQueries({ queryKey: ['schedules'] });
             });
@@ -557,13 +559,14 @@ export function AccountsPage() {
         >
           <input
             aria-label="账号备注"
-            maxLength={40}
+            aria-invalid={remarkTooLong}
             placeholder="输入备注（最多 40 个字符）"
             className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 text-sm text-[var(--ink)]"
             value={remark}
             onChange={(event) => setRemark(event.target.value)}
           />
-          <Button type="submit" variant="primary" disabled={!!busyId}>
+          {remarkTooLong && <p role="alert">备注最多 40 个字符</p>}
+          <Button type="submit" variant="primary" disabled={!!busyId || remarkTooLong}>
             保存备注
           </Button>
         </form>
