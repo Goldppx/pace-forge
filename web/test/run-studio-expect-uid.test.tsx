@@ -99,3 +99,22 @@ describe('RunStudioPage expectUid', () => {
     expect(payload.expectUid).toBe('acc-1');
   });
 });
+
+it('retries only /api/plan until the preview passes', async () => {
+  const bodies = setupFetch();
+  const original = globalThis.fetch;
+  let calls = 0;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/api/plan')
+      return jsonBody({ blocked: false, warnCount: ++calls < 3 ? 1 : 0, issues: [] });
+    return original(url, init);
+  });
+  renderPage();
+  await vi.waitFor(() =>
+    expect(window.sessionStorage.getItem('pace_forge_run_studio_draft_v2:acc-1')).toBeTruthy(),
+  );
+  fireEvent.click(screen.getByLabelText(/抽卡生成/));
+  fireEvent.click(screen.getAllByRole('button', { name: '生成并自检' })[0]);
+  await vi.waitFor(() => expect(calls).toBe(3));
+  expect(bodies['/api/run']).toBeUndefined();
+});
