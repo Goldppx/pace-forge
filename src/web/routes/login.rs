@@ -65,6 +65,7 @@ pub(crate) fn handle_login(
                 ..Default::default()
             };
             if let Some(old) = st.book.get(&id) {
+                acc.remark.clone_from(&old.remark);
                 acc.enabled = old.enabled;
                 acc.last_submit_ms = old.last_submit_ms;
             }

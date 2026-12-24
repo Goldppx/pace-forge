@@ -37,6 +37,9 @@ export function AccountsPage() {
   const [loginAllBusy, setLoginAllBusy] = useState(false);
   const [autoDevBusy, setAutoDevBusy] = useState(false);
 
+  const [editing, setEditing] = useState<AccountItem | null>(null);
+  const [remark, setRemark] = useState('');
+
   // Add account modal
   const [addOpen, setAddOpen] = useState(false);
   const [newUser, setNewUser] = useState('');
@@ -84,6 +87,7 @@ export function AccountsPage() {
       if (!q) return true;
       return (
         a.label.toLowerCase().includes(q) ||
+        a.name?.toLowerCase().includes(q) ||
         a.username.toLowerCase().includes(q) ||
         a.school.toLowerCase().includes(q) ||
         (a.cpuModel || '').toLowerCase().includes(q)
@@ -441,6 +445,17 @@ export function AccountsPage() {
 
                 {/* Action Row */}
                 <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setEditing(acc);
+                      setRemark(acc.remark ?? '');
+                    }}
+                  >
+                    修改备注
+                  </Button>
                   {!acc.current && (
                     <Button
                       variant="primary"
@@ -521,6 +536,38 @@ export function AccountsPage() {
         </div>
       )}
 
+      <Modal
+        open={!!editing}
+        onClose={() => setEditing(null)}
+        title="修改备注"
+        description={`${editing?.name || editing?.username || ''} · 留空可恢复原显示名`}
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!editing) return;
+            void runAction(editing.id, async () => {
+              await api.saveRemark(editing.id, remark.trim());
+              setEditing(null);
+              toast.push('备注已保存', 'success');
+              await queryClient.invalidateQueries({ queryKey: ['schedules'] });
+            });
+          }}
+        >
+          <input
+            aria-label="账号备注"
+            maxLength={40}
+            placeholder="输入备注（最多 40 个字符）"
+            className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 text-sm text-[var(--ink)]"
+            value={remark}
+            onChange={(event) => setRemark(event.target.value)}
+          />
+          <Button type="submit" variant="primary" disabled={!!busyId}>
+            保存备注
+          </Button>
+        </form>
+      </Modal>
       {/* Add Account Modal */}
       <Modal
         open={addOpen}

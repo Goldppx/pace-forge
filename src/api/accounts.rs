@@ -49,6 +49,9 @@ pub struct Account {
     #[serde(default)]
     /// 服务端下发的会话/设备标识，鉴权头要带。
     pub unid: String,
+    /// 用户保存的本地备注，独立于登录资料。
+    #[serde(default)]
+    pub remark: String,
     /// 展示用。
     #[serde(default)]
     pub name: String,
@@ -99,6 +102,9 @@ impl Account {
     /// 展示名。
     #[must_use]
     pub fn label(&self) -> String {
+        if !self.remark.is_empty() {
+            return self.remark.clone();
+        }
         if !self.name.is_empty() {
             return self.name.clone();
         }

@@ -45,10 +45,10 @@ use routes::{
     handle_gates_put, handle_gmttime, handle_login, handle_login_all, handle_login_one,
     handle_logout_one, handle_netcheck, handle_obs_fetch, handle_overview, handle_plan,
     handle_points, handle_presets_delete, handle_presets_get, handle_presets_save, handle_raw,
-    handle_recommend, handle_record_detail, handle_records, handle_run, handle_schedule_run_now,
-    handle_schedule_skip, handle_schedules_get, handle_schedules_put, handle_schedules_resample,
-    handle_schedules_spread, handle_semester, handle_starttimes, handle_submissions, handle_switch,
-    handle_toggle,
+    handle_recommend, handle_record_detail, handle_records, handle_remark, handle_run,
+    handle_schedule_run_now, handle_schedule_skip, handle_schedules_get, handle_schedules_put,
+    handle_schedules_resample, handle_schedules_spread, handle_semester, handle_starttimes,
+    handle_submissions, handle_switch, handle_toggle,
 };
 
 /// 同时在处理的请求上限。
@@ -482,6 +482,7 @@ fn handle(mut request: tiny_http::Request, state: Shared) -> Result<(), Error> {
                     (Method::Post, "switch") => handle_switch(request, state, &id),
                     (Method::Post, "logout") => handle_logout_one(request, state, &id),
                     (Method::Post, "login") => handle_login_one(request, state, &id),
+                    (Method::Post, "remark") => handle_remark(request, state, &id),
                     (Method::Post, "toggle") => handle_toggle(request, state, &id),
                     _ => json_err_code(request, 404, "unknown account action"),
                 };

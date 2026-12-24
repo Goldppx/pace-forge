@@ -27,6 +27,7 @@ fn account_view(state: &Shared, uid: &str) -> Value {
         .map_or(Value::Null, |a| {
             json!({
                 "id": a.id,
+                "label": a.label(),
                 "name": a.name,
                 "username": a.username,
                 "loggedIn": a.logged_in(),
