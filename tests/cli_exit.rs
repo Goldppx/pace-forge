@@ -105,3 +105,13 @@ fn empty_data_dir_is_removed_on_drop() {
     };
     assert!(!path.exists(), "temp data dir should be removed on drop");
 }
+
+#[test]
+fn headers_resolves_remarks_and_rejects_ambiguous_matches() {
+    let dir = EmptyDataDir::new("headers-remark");
+    fs::write(dir.path().join("accounts.json"),r#"{"accounts":[{"id":"a","username":"user-a","remark":"晚跑","name":"同名"},{"id":"b","username":"user-b","remark":"同名"}]}"#).unwrap();
+    let (_, selected) = run(&["headers", "--account", "晚跑"], dir.path());
+    assert!(selected.contains("晚跑 没有登录态"), "{selected}");
+    let (_, ambiguous) = run(&["headers", "--account", "同名"], dir.path());
+    assert!(ambiguous.contains("多个账号匹配"), "{ambiguous}");
+}

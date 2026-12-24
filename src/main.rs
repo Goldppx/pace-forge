@@ -2387,11 +2387,24 @@ fn do_headers(account: Option<&str>) {
     use pace_forge::api::accounts;
     let book = accounts::load();
     let picked = match account {
-        Some(key) => book
-            .accounts
-            .iter()
-            .find(|a| a.username == key || a.name == key || a.id == key)
-            .cloned(),
+        Some(key) => {
+            let mut matches = book.accounts.iter().filter(|a| {
+                !key.is_empty()
+                    && [
+                        a.username.as_str(),
+                        a.name.as_str(),
+                        a.id.as_str(),
+                        a.remark.as_str(),
+                    ]
+                    .contains(&key)
+            });
+            let first = matches.next();
+            if matches.next().is_some() {
+                eprintln!("多个账号匹配，请使用唯一的手机号或账号 ID");
+                std::process::exit(EXIT_AUTH);
+            }
+            first.cloned()
+        }
         None => book
             .ready()
             .first()

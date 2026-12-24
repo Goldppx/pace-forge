@@ -76,6 +76,26 @@ impl State {
         }
     }
 
+    /// 导入成功后只更新账号和会话，保留正在运行的定时计划。
+    pub(super) fn install_imported_book(&mut self, book: accounts::Book) {
+        self.book = book;
+        self.clients = self
+            .book
+            .accounts
+            .iter()
+            .filter(|a| a.logged_in())
+            .map(|a| (a.id.clone(), make_client(&a.uid, &a.token, &a.unid)))
+            .collect();
+        if self.current_account().is_none() {
+            self.current = self
+                .book
+                .accounts
+                .iter()
+                .find(|a| a.logged_in())
+                .map(|a| a.id.clone());
+        }
+    }
+
     /// 改了设备字段（机型）之后重建这个账号的 client：下一次请求就带新 cpuModel。
     ///
     /// 只重建 clients 里的条目，不动 book 里的凭据——设备字段和登录态是两回事。
@@ -413,6 +433,24 @@ mod tests {
         state.current = Some("first".into());
         accounts::save_in_dir(&dir, &state.book).unwrap();
         (temp, state)
+    }
+
+    #[test]
+    fn remark_after_import_preserves_restored_accounts_and_replaces_sessions() {
+        let (temp, mut state) = fixture("remark-after-import");
+        state.rebuild_all_clients();
+        let mut restored = accounts::Book::default();
+        restored.upsert(saved_account("first", "uid-new", "user-a"));
+        restored.upsert(saved_account("third", "uid-c", "user-c"));
+        state.install_imported_book(restored);
+        assert_eq!(state.current.as_deref(), Some("first"));
+        assert!(!state.clients.contains_key("second"));
+        assert!(state.clients.contains_key("third"));
+        state.book.get_mut("first").unwrap().remark = "晚跑".into();
+        accounts::save_in_dir(&temp.data(), &state.book).unwrap();
+        let saved = accounts::load_in_dir(&temp.data());
+        assert_eq!(saved.get("first").unwrap().uid, "uid-new");
+        assert!(saved.get("third").is_some());
     }
 
     fn cache_session(dir: &Path, uid: &str, username: &str) {
