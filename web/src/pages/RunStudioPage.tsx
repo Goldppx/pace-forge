@@ -252,9 +252,9 @@ export function RunStudioPage() {
   const [presetSaving, setPresetSaving] = useState(false);
 
   // 地图交互状态
-  const [mapMode, setMapMode] = useState<'none' | 'pick-start' | 'pick-end' | 'draw' | 'blocker'>(
-    'none',
-  );
+  const [mapMode, setMapMode] = useState<
+    'none' | 'pick-start' | 'pick-end' | 'draw' | 'blocker' | 'delete-blocker'
+  >('none');
   const [showPreviewTrack, setShowPreviewTrack] = useState(initialDraft.showPreviewTrack ?? true);
   const [fence, setFence] = useState<FenceItem | null>(initialDraft.fence ?? null);
   const [checkpoints, setCheckpoints] = useState<CheckpointItem[]>(
@@ -270,6 +270,7 @@ export function RunStudioPage() {
   const [drawEnabled, setDrawEnabled] = useState(false);
   const drawController = useRef<AbortController | null>(null);
   useEffect(() => () => drawController.current?.abort(), []);
+  const savingBlockers = useRef(false);
   const [planLoading, setPlanLoading] = useState(false);
   const [pointsLoading, setPointsLoading] = useState(false);
   const [recommendLoading, setRecommendLoading] = useState(false);
@@ -1192,7 +1193,25 @@ export function RunStudioPage() {
     }
   };
 
+  const deleteBlocker = async (index: number) => {
+    if (mapMode !== 'delete-blocker' || savingBlockers.current || !blockers[index]) return;
+    savingBlockers.current = true;
+    const next = blockers.filter((_, i) => i !== index);
+    try {
+      await api.saveBlockers(next);
+      setBlockers(next);
+      setMapMode('none');
+      toast.push('禁区已删除', 'success');
+    } catch (err) {
+      toast.push(err instanceof Error ? err.message : '删除禁区失败', 'error');
+    } finally {
+      savingBlockers.current = false;
+    }
+  };
+
   const handleSaveBlockers = async () => {
+    if (savingBlockers.current) return;
+    savingBlockers.current = true;
     const next = activeBlocker.length >= 3 ? [...blockers, activeBlocker] : blockers;
     try {
       const res = await api.saveBlockers(next);
@@ -1202,6 +1221,8 @@ export function RunStudioPage() {
       toast.push(`已保存 ${res.saved} 块建筑禁区`, 'success');
     } catch (err) {
       toast.push(err instanceof Error ? err.message : '保存禁区失败', 'error');
+    } finally {
+      savingBlockers.current = false;
     }
   };
 
@@ -2064,6 +2085,17 @@ export function RunStudioPage() {
                   <Layers className="size-3.5" />
                   画禁区
                 </Button>
+                <Button
+                  size="sm"
+                  variant={mapMode === 'delete-blocker' ? 'danger' : 'outline'}
+                  disabled={!blockers.length}
+                  onClick={() =>
+                    setMapMode(mapMode === 'delete-blocker' ? 'none' : 'delete-blocker')
+                  }
+                >
+                  <Trash2 className="size-3.5" />
+                  删除禁区
+                </Button>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -2173,6 +2205,11 @@ export function RunStudioPage() {
               </div>
             )}
 
+            {mapMode === 'delete-blocker' && (
+              <p className="mb-2 text-xs text-[var(--danger-text)]">
+                点击红色禁区即可删除并保存，再次点击「删除禁区」可退出。
+              </p>
+            )}
             <LeafletMap
               heightClass="h-[320px] min-h-[260px] sm:h-[420px] lg:h-[500px] lg:flex-1"
               fence={fence}
@@ -2183,6 +2220,7 @@ export function RunStudioPage() {
               endAnchor={endAnchor}
               drawnPoints={drawnPoints}
               blockers={blockers}
+              onDeleteBlocker={deleteBlocker}
               activeBlocker={activeBlocker}
               interactionMode={mapMode}
               onMapClick={handleMapClick}

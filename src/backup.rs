@@ -66,6 +66,8 @@ struct BackupAccount {
     #[serde(default)]
     unid: String,
     #[serde(default)]
+    remark: String,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     school: String,
@@ -308,6 +310,7 @@ fn collect(base: &Path, dir: &Path) -> BackupPayload {
             uid: acc.uid.clone(),
             token: acc.token.clone(),
             unid: acc.unid.clone(),
+            remark: acc.remark.clone(),
             name: acc.name.clone(),
             school: acc.school.clone(),
             last_login_ms: acc.last_login_ms,
@@ -590,6 +593,7 @@ fn apply_steps(
             uid: ba.uid.clone(),
             token: ba.token.clone(),
             unid: ba.unid.clone(),
+            remark: ba.remark.clone(),
             name: ba.name.clone(),
             school: ba.school.clone(),
             last_login_ms: ba.last_login_ms,
@@ -733,6 +737,7 @@ mod tests {
                 uid: "u1".into(),
                 token: "t1".into(),
                 unid: "n1".into(),
+                remark: "测试备注".into(),
                 name: "小明".into(),
                 school: "某大学".into(),
                 last_login_ms: 1,
@@ -815,6 +820,7 @@ mod tests {
             id: "acc-1".into(),
             username: "13800000000".into(),
             password_enc: seal_password("secret-pass").unwrap(),
+            remark: "晚跑".into(),
             ..Default::default()
         });
         accounts::save_in(src.home(), &book).unwrap();
@@ -838,6 +844,7 @@ mod tests {
 
         let restored = accounts::load_in(dst.home());
         let acc = restored.by_username("13800000000").unwrap();
+        assert_eq!(acc.label(), "晚跑");
         assert_eq!(open_password(&acc.password_enc).unwrap(), "secret-pass");
 
         let id_path = client::device_id_path_in(dst.home(), "13800000000");

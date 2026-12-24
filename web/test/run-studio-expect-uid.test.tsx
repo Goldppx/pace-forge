@@ -5,7 +5,13 @@ import type { AccountItem } from '@/api/types';
 import { ToastProvider } from '@/components/ui';
 import { RunStudioPage } from '@/pages/RunStudioPage';
 
-vi.mock('@/components/LeafletMap', () => ({ LeafletMap: () => <div data-testid="map" /> }));
+vi.mock('@/components/LeafletMap', () => ({
+  LeafletMap: ({ onDeleteBlocker }: { onDeleteBlocker: (index: number) => void }) => (
+    <button type="button" onClick={() => onDeleteBlocker(0)}>
+      选择第一个禁区
+    </button>
+  ),
+}));
 
 function jsonBody(body: unknown, status = 200): Response {
   return new Response(JSON.stringify({ ok: true, data: body }), {
@@ -42,6 +48,25 @@ function setupFetch() {
       list.push(JSON.parse(String(init.body)));
       bodies[path] = list;
     }
+    if (path === '/api/blockers')
+      return jsonBody(
+        method === 'GET'
+          ? {
+              polys: [
+                [
+                  [30, 120],
+                  [30, 121],
+                  [31, 121],
+                ],
+                [
+                  [31, 120],
+                  [31, 121],
+                  [32, 121],
+                ],
+              ],
+            }
+          : { saved: 1 },
+      );
     if (path === '/api/accounts') {
       return jsonBody({
         count: 2,
@@ -100,7 +125,44 @@ describe('RunStudioPage expectUid', () => {
   });
 });
 
-it('retries only /api/plan until the preview passes', async () => {
+it('deletes only the selected polygon and leaves delete mode after saving', async () => {
+  window.sessionStorage.clear();
+  const bodies = setupFetch();
+  renderPage();
+  await vi.waitFor(() =>
+    expect(window.sessionStorage.getItem('pace_forge_run_studio_draft_v2:acc-1')).toBeTruthy(),
+  );
+  const button = await screen.findByRole('button', { name: '删除禁区' });
+  await vi.waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+  const zone = screen.getByText('选择第一个禁区');
+  fireEvent.click(zone);
+  expect(bodies['/api/blockers']).toBeUndefined();
+  fireEvent.click(button);
+  fireEvent.click(zone);
+  await screen.findByText('禁区已删除');
+  fireEvent.click(zone);
+  expect(bodies['/api/blockers']).toEqual([
+    {
+      polys: [
+        [
+          [31, 120],
+          [31, 121],
+          [32, 121],
+        ],
+      ],
+    },
+  ]);
+});
+
+it('retries only /api/plan until the preview passes', async ({ onTestFinished }) => {
+  // jsdom 没有实现自检报告定位所用的滚动接口。
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = vi.fn();
+    onTestFinished(() => {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    });
+  }
+  window.sessionStorage.clear();
   const bodies = setupFetch();
   const original = globalThis.fetch;
   let calls = 0;
@@ -115,6 +177,7 @@ it('retries only /api/plan until the preview passes', async () => {
   );
   fireEvent.click(screen.getByLabelText(/抽卡生成/));
   fireEvent.click(screen.getAllByRole('button', { name: '生成并自检' })[0]);
-  await vi.waitFor(() => expect(calls).toBe(3));
+  await screen.findByText('轨迹生成完成，零警告自检通过');
+  expect(calls).toBe(3);
   expect(bodies['/api/run']).toBeUndefined();
 });

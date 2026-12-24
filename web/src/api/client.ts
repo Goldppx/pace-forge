@@ -185,6 +185,11 @@ export const api = {
       `/api/accounts/${encodeURIComponent(id)}/logout`,
       { method: 'POST' },
     ),
+  saveRemark: (id: string, remark: string) =>
+    apiFetch<{ id: string; remark: string }>(`/api/accounts/${encodeURIComponent(id)}/remark`, {
+      method: 'POST',
+      body: JSON.stringify({ remark }),
+    }),
   toggleAccount: (id: string) =>
     apiFetch<{ id: string; enabled: boolean }>(`/api/accounts/${encodeURIComponent(id)}/toggle`, {
       method: 'POST',
