@@ -23,7 +23,8 @@ export interface LeafletMapProps {
   blockers?: CoordLatLng[][];
   activeBlocker?: CoordLatLng[];
   playbackPoint?: CoordLatLng | null;
-  interactionMode?: 'none' | 'pick-start' | 'pick-end' | 'draw' | 'blocker';
+  interactionMode?: 'none' | 'pick-start' | 'pick-end' | 'draw' | 'blocker' | 'delete-blocker';
+  onDeleteBlocker?: (index: number) => void;
   onMapClick?: (lat: number, lng: number) => void;
 }
 
@@ -49,6 +50,7 @@ export function LeafletMap({
   activeBlocker = EMPTY_COORDS,
   playbackPoint,
   interactionMode = 'none',
+  onDeleteBlocker,
   onMapClick,
 }: LeafletMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -62,6 +64,8 @@ export function LeafletMap({
     head: Leaflet.CircleMarker | null;
   }>({ line: null, head: null });
   const clickHandlerRef = useRef(onMapClick);
+  const deleteRef = useRef(onDeleteBlocker);
+  deleteRef.current = onDeleteBlocker;
   const modeRef = useRef(interactionMode);
   const lastFitKeyRef = useRef<string>('');
   const initAnchorRef = useRef(startAnchor);
@@ -171,14 +175,18 @@ export function LeafletMap({
     }
 
     // 建筑禁区
-    for (const poly of blockers) {
+    for (const [index, poly] of blockers.entries()) {
       if (poly.length >= 3) {
-        L.polygon(poly, {
+        const zone = L.polygon(poly, {
           color: '#e11d48',
           weight: 1.5,
           fillColor: '#e11d48',
-          fillOpacity: 0.2,
+          fillOpacity: interactionMode === 'delete-blocker' ? 0.45 : 0.2,
+          interactive: interactionMode === 'delete-blocker',
+          bubblingMouseEvents: false,
         }).addTo(group);
+        if (interactionMode === 'delete-blocker')
+          zone.on('click', () => deleteRef.current?.(index));
       }
     }
     if (activeBlocker.length >= 2) {
