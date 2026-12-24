@@ -11,6 +11,8 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -28,6 +30,7 @@ import java.net.Socket;
 public final class MainActivity extends Activity {
     private LinearLayout root;
     private WebView web;
+    private WebMessagePort themePort;
     private TextView status;
     private int port;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -80,19 +83,18 @@ public final class MainActivity extends Activity {
         // APK upgrade: a stale app.js from an older build would keep rendering
         // the old UI even though the new bundle is inside this very package.
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        // 页面换肤时通过 pfShell.setTheme 同步系统栏，别让顶部留一条对不上的色带。
+        // 只向控制台主页面发送可写的主题端口。
         web.addJavascriptInterface(new ShellBridge(), "pfShell");
         web.setWebViewClient(
                 new WebViewClient() {
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                         Uri uri = request.getUrl();
-                        String host = uri.getHost();
-                        if (host == null || "127.0.0.1".equals(host) || "localhost".equals(host)) {
+                        if (isConsole(uri)) {
                             return false;
                         }
                         // 页脚的作者/项目链接走系统浏览器，不能把控制台顶掉。
-                        openExternal(uri);
+                        if (request.isForMainFrame()) openExternal(uri);
                         return true;
                     }
                 });
@@ -155,18 +157,49 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(flags);
     }
 
-    /** 注入到页面的 window.pfShell；方法运行在 WebView 的 JS 线程，切回 UI 线程再改窗口。 */
+    private boolean isConsole(Uri uri) {
+        return "http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost())
+                && uri.getPort() == port;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (themePort != null) themePort.close();
+        super.onDestroy();
+    }
+
+    // JavascriptInterface 可被子帧调用，持久化写入仅接受主页面专属端口的消息。
     public final class ShellBridge {
         @JavascriptInterface
         public String getMode() {
-            return getPreferences(MODE_PRIVATE).getString("mode", "light");
+            return getPreferences(MODE_PRIVATE).getString("mode", null);
         }
 
         @JavascriptInterface
-        public void setTheme(String theme, String mode) {
-            getPreferences(MODE_PRIVATE).edit().putString("mode", mode)
-                    .putBoolean("dark", "dark".equals(theme)).apply();
-            ui.post(() -> applyBars("dark".equals(theme)));
+        public void requestThemePort() {
+            ui.post(() -> {
+                if (isDestroyed() || web.getUrl() == null || !isConsole(Uri.parse(web.getUrl()))) return;
+                if (themePort != null) themePort.close();
+                WebMessagePort[] ports = web.createWebMessageChannel();
+                themePort = ports[0];
+                themePort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                    @Override
+                    public void onMessage(WebMessagePort source, WebMessage message) {
+                        if (source != themePort || isDestroyed() || web.getUrl() == null
+                                || !isConsole(Uri.parse(web.getUrl()))) return;
+                        String data = message.getData();
+                        if (!"dark:dark".equals(data) && !"light:light".equals(data)
+                                && !"system:dark".equals(data) && !"system:light".equals(data)) return;
+                        boolean dark = data.endsWith(":dark");
+                        getPreferences(MODE_PRIVATE).edit()
+                                .putString("mode", data.substring(0, data.indexOf(':')))
+                                .putBoolean("dark", dark).apply();
+                        applyBars(dark);
+                    }
+                });
+                web.postWebMessage(new WebMessage("pf-theme", new WebMessagePort[]{ports[1]}),
+                        Uri.parse("http://127.0.0.1:" + port));
+            });
         }
     }
 
